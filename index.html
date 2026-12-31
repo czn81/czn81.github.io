@@ -4239,8 +4239,8 @@
       };
 
       function queuePushToCloud() {
-        if (isPriceShareView) return;
-        if (!isScheduleShareView && !isFullAccess) return;
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
         if (!cloudSyncReady || cloudApplyingRemote) return;
         if (typeof firebase === 'undefined' || !firebase.apps.length) return;
 
@@ -4248,12 +4248,6 @@
         cloudPushTimer = setTimeout(() => {
           if (!cloudSyncReady || cloudApplyingRemote) return;
           const db = firebase.database();
-
-          // 共享交期链接：交期由单条操作 pushScheduleItemToCloud / queuePushAllScheduleToCloud 负责
-          // 这里不再全量覆盖 scheduleItems，避免一次改一条就上传整张表
-          if (isScheduleShareView) {
-            return;
-          }
 
           // 完整链接：只同步其他模块；scheduleItems 交给单条/全量函数处理
           db.ref(FIREBASE_PATHS.companies).set(sanitizeForFirebase(companies)).catch(console.error);
@@ -4267,32 +4261,6 @@
           db.ref(FIREBASE_PATHS.reconItems).set(sanitizeForFirebase(reconItems)).catch(console.error);
           db.ref(FIREBASE_PATHS.reconStatements).set(sanitizeForFirebase(reconStatements)).catch(console.error);
           db.ref(FIREBASE_PATHS.reconImports).set(sanitizeForFirebase(reconImports)).catch(console.error);
-
-          // 牌价：只有内存里有数据时才上传，避免把云端牌价覆盖成空
-          const hasAnyPriceData =
-            (Array.isArray(PRICE_DATA.domestic) && PRICE_DATA.domestic.length > 0) ||
-            (Array.isArray(PRICE_DATA.tbi) && PRICE_DATA.tbi.length > 0) ||
-            (INLINE_PRICE_DATA && Object.keys(INLINE_PRICE_DATA).length > 0) ||
-            (KK_PRICE_DATA && Object.keys(KK_PRICE_DATA).length > 0) ||
-            (FD_PRICE_DATA && Object.keys(FD_PRICE_DATA).length > 0) ||
-            (LM_PRICE_DATA && (
-              (LM_PRICE_DATA.domestic && Array.isArray(LM_PRICE_DATA.domestic.models) && LM_PRICE_DATA.domestic.models.length > 0) ||
-              (LM_PRICE_DATA.hiwin && Array.isArray(LM_PRICE_DATA.hiwin.models) && LM_PRICE_DATA.hiwin.models.length > 0) ||
-              (LM_PRICE_DATA.thk && Array.isArray(LM_PRICE_DATA.thk.models) && LM_PRICE_DATA.thk.models.length > 0)
-            ));
-
-          if (hasAnyPriceData) {
-            db.ref(FIREBASE_PATHS.priceData).set(
-              encodeFirebaseKeys({
-                domestic: PRICE_DATA.domestic || [],
-                tbi: PRICE_DATA.tbi || [],
-                inline: INLINE_PRICE_DATA || {},
-                kk: KK_PRICE_DATA || {},
-                lm: LM_PRICE_DATA || {},
-                fd: FD_PRICE_DATA || {}
-              })
-            ).catch(console.error);
-          }
         }, 50);
       }
 
@@ -4673,27 +4641,40 @@
               // 新增：解码键名
               const decoded = decodeFirebaseKeys(val);
 
+              const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
+              const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
+              const nextInline = (decoded.inline && typeof decoded.inline === 'object') ? decoded.inline : {};
+              const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
+              const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
+              const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
+
+              if (
+                JSON.stringify(nextDomestic) === JSON.stringify(PRICE_DATA.domestic) &&
+                JSON.stringify(nextTbi) === JSON.stringify(PRICE_DATA.tbi) &&
+                JSON.stringify(nextInline) === JSON.stringify(INLINE_PRICE_DATA) &&
+                JSON.stringify(nextKk) === JSON.stringify(KK_PRICE_DATA) &&
+                JSON.stringify(nextLm) === JSON.stringify(LM_PRICE_DATA) &&
+                JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA)
+              ) {
+                return;
+              }
+
               cloudApplyingRemote = true;
               try {
-                if (Array.isArray(decoded.domestic)) PRICE_DATA.domestic = decoded.domestic;
-                if (Array.isArray(decoded.tbi)) PRICE_DATA.tbi = decoded.tbi;
+                PRICE_DATA.domestic = nextDomestic;
+                PRICE_DATA.tbi = nextTbi;
 
-                if (decoded.inline && typeof decoded.inline === 'object') {
-                  Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
-                  Object.assign(INLINE_PRICE_DATA, decoded.inline);
-                }
-                if (decoded.kk && typeof decoded.kk === 'object') {
-                  Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
-                  Object.assign(KK_PRICE_DATA, decoded.kk);
-                }
-                if (decoded.lm && typeof decoded.lm === 'object') {
-                  Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
-                  Object.assign(LM_PRICE_DATA, decoded.lm);
-                }
-                if (decoded.fd && typeof decoded.fd === 'object') {
-                  Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
-                  Object.assign(FD_PRICE_DATA, decoded.fd);
-                }
+                Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
+                Object.assign(INLINE_PRICE_DATA, nextInline);
+
+                Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
+                Object.assign(KK_PRICE_DATA, nextKk);
+
+                Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
+                Object.assign(LM_PRICE_DATA, nextLm);
+
+                Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
+                Object.assign(FD_PRICE_DATA, nextFd);
               } catch (e) {
                 console.error('同步牌价失败:', e);
               }
@@ -5697,10 +5678,9 @@
             statusBtn.addEventListener('click', (e) => {
               e.stopPropagation();
               rec.completed = !rec.completed;
-              syncReconFromSchedule();
+              saveAll();
               render();
               pushScheduleItemToCloud(rec);
-              queuePushToCloud();
             });
 
             row.appendChild(checkbox);
@@ -5952,8 +5932,8 @@
             } else {
               rec.closed = true;
             }
-            render();
             saveAll();
+            render();
           });
 
           right.appendChild(viewBtn);
@@ -5999,8 +5979,8 @@
             return;
           }
           closeFormModalFn();
-          render();
           saveAll();
+          render();
         };
 
         formModal.classList.remove('hidden');
@@ -6986,7 +6966,6 @@
         renderCompanySidebar();
         renderStock();
         renderSchedule();
-        syncReconFromSchedule();
         renderRecon();
 
         let displayTotal = 0;
@@ -7453,60 +7432,6 @@
       if (reconCompanyFilterEl) {
         reconCompanyFilterEl.addEventListener('change', () => {
           reconCompanyFilter = reconCompanyFilterEl.value;
-          reconPage = 1;
-          render();
-        });
-      }
-
-      if (reconClearFilterBtn) {
-        reconClearFilterBtn.addEventListener('click', () => {
-          reconCompanyFilter = '';
-          if (reconCompanyFilterEl) reconCompanyFilterEl.value = '';
-          if (reconKeywordEl) reconKeywordEl.value = '';
-          if (reconStatusFilterEl) reconStatusFilterEl.value = 'all';
-          reconPage = 1;
-          render();
-        });
-      }
-
-      if (reconImportBtn) {
-        reconImportBtn.addEventListener('click', () => reconImportInput.click());
-      }
-
-      if (reconImportInput) {
-        reconImportInput.addEventListener('change', (e) => {
-          const file = e.target.files[0];
-          if (!file) return;
-          const reader = new FileReader();
-          reader.onload = async () => {
-            await importReconTxt(reader.result);
-            reconImportInput.value = '';
-          };
-          reader.onerror = () => {
-            alert('读取文件失败');
-            reconImportInput.value = '';
-          };
-          reader.readAsText(file, 'UTF-8');
-        });
-      }
-
-      if (reconKeywordEl) {
-        reconKeywordEl.addEventListener('input', () => {
-          reconPage = 1;
-          render();
-        });
-      }
-
-      if (reconStatusFilterEl) {
-        reconStatusFilterEl.addEventListener('change', () => {
-          reconPage = 1;
-          render();
-        });
-      }
-
-      if (reconCompanyFilterEl) {
-        reconCompanyFilterEl.addEventListener('change', () => {
-          reconCompanyFilter = reconCompanyFilterEl.value;
           reconStatementFilter = '';
           if (reconStatementFilterEl) reconStatementFilterEl.value = '';
           reconPage = 1;
@@ -7524,6 +7449,27 @@
 
       if (reconAddBtn) {
         reconAddBtn.addEventListener('click', openAddStatementModal);
+      }
+
+      if (reconImportBtn) {
+        reconImportBtn.addEventListener('click', () => reconImportInput.click());
+      }
+
+      if (reconImportInput) {
+        reconImportInput.addEventListener('change', (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            importReconTxt(reader.result);
+            reconImportInput.value = '';
+          };
+          reader.onerror = () => {
+            alert('读取文件失败');
+            reconImportInput.value = '';
+          };
+          reader.readAsText(file, 'UTF-8');
+        });
       }
 
       if (reconClearFilterBtn) {
