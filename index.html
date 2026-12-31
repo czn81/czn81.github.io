@@ -672,6 +672,9 @@
     body.share-schedule-mode #scheduleImportBtn,
     body.share-schedule-mode #scheduleSelectAllBtn,
     body.share-schedule-mode #scheduleDeleteSelectedBtn { display: none; }
+    body.share-schedule-mode .schedule-view-btn,
+    body.share-schedule-mode .schedule-status-btn,
+    body.share-schedule-mode .schedule-invoice-btn { display: none !important; }
 
     /* 分享链接：每条记录完整显示所有字段 */
     body.share-schedule-mode .schedule-col.share-schedule-detail {
@@ -5685,11 +5688,14 @@
 
             row.appendChild(checkbox);
             row.appendChild(cell);
-            row.appendChild(viewBtn);
-            row.appendChild(statusBtn);
+            // 分享模式只允许改交期，隐藏查看和未完成/已完成按钮
+            if (!isScheduleShareView) {
+              row.appendChild(viewBtn);
+              row.appendChild(statusBtn);
+            }
 
-            // 现金公司开票按钮
-            if (isCashCompany(rec.companyId)) {
+            // 现金公司开票按钮（分享模式隐藏）
+            if (isCashCompany(rec.companyId) && !isScheduleShareView) {
               const invoiceBtn = document.createElement('button');
               invoiceBtn.type = 'button';
               invoiceBtn.className = 'schedule-invoice-btn' + (rec.invoiced ? ' invoiced' : '');
@@ -6348,6 +6354,7 @@
               if (listPriceInput) listPriceInput.disabled = true;
               if (discountInput) discountInput.disabled = true;
               if (processInput) processInput.disabled = true;
+              if (noteInput) noteInput.disabled = true;
             }
 
             if (isEdit && !isScheduleShareView) {
