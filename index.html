@@ -4213,6 +4213,13 @@
         if (cloudSnapshotsDone === CLOUD_TOTAL_NODES) {
           cloudSyncReady = true;
           syncLastCloudPayloadCache();
+          setTimeout(() => {
+            if (!isPriceShareView) {
+              scheduleItems = dedupeScheduleList(scheduleItems);
+              queuePushAllScheduleToCloud();
+              render();
+            }
+          }, 100);
         }
       }
 
@@ -4438,14 +4445,37 @@
 
       window.pushPriceDataToCloud = pushPriceDataOnly;
 
+      function dedupeScheduleList(list) {
+        if (!Array.isArray(list)) return [];
+        const seenId = new Set();
+        const seenSys = new Set();
+        const out = [];
+
+        list.forEach(it => {
+          if (!it) return;
+          const id = it.id;
+          const sys = String(it.systemNo || '').trim().toLowerCase();
+          if (id && seenId.has(id)) return;
+          if (sys && seenSys.has(sys)) return;
+          if (id) seenId.add(id);
+          if (sys) seenSys.add(sys);
+          out.push(it);
+        });
+
+        return out;
+      }
+
       function handleScheduleChildChange(snap) {
-        const id = snap.key;
+        const key = snap.key;
         const val = snap.val();
-        if (!id || !val) return;
-        const cleaned = cleanSchedule([val])[0];
+        if (!key || !val) return;
+
+        const fixedVal = (val && typeof val === 'object' && !val.id) ? { ...val, id: key } : val;
+        const cleaned = cleanSchedule([fixedVal])[0];
         if (!cleaned) return;
 
-        const idx = scheduleItems.findIndex(it => it.id === id);
+        const id = cleaned.id || key;
+        const idx = scheduleItems.findIndex(it => it.id === id || it.id === key);
         if (idx >= 0) {
           scheduleItems[idx] = cleaned;
         } else {
@@ -4470,11 +4500,28 @@
 
           if (CLOUD_WATCHED_KEYS.includes('scheduleItems')) {
             const scheduleRef = db.ref(FIREBASE_PATHS.scheduleItems);
+
             scheduleRef.once('value', snap => {
               handleCloudFirstSnapshot();
               const val = snap.val();
+
               if (val != null) {
-                const remote = cleanSchedule(toCloudArray(val));
+                let rawList;
+                if (Array.isArray(val)) {
+                  rawList = val;
+                } else if (typeof val === 'object') {
+                  rawList = Object.keys(val).map(k => {
+                    const item = val[k];
+                    if (item && typeof item === 'object' && !item.id) {
+                      return { ...item, id: k };
+                    }
+                    return item;
+                  });
+                } else {
+                  rawList = [];
+                }
+
+                const remote = dedupeScheduleList(cleanSchedule(rawList));
                 if (JSON.stringify(remote) !== JSON.stringify(scheduleItems)) {
                   cloudApplyingRemote = true;
                   scheduleItems = remote;
@@ -4483,24 +4530,29 @@
                   render();
                 }
               }
-              // 首次加载完成后，才注册单条监听，避免初始 child_added 逐条 render
+
               scheduleRef.on('child_added', snap => {
                 const id = snap.key;
-                if (!id) return;
-                if (scheduleItems.some(it => it.id === id)) return; // 已加载，跳过
+                const val = snap.val();
+                if (!id || !val) return;
+                if (scheduleItems.some(it => it.id === id || it.id === val.id)) return;
                 handleScheduleChildChange(snap);
               });
-              scheduleRef.on('child_changed', snap => handleScheduleChildChange(snap));
+
+              scheduleRef.on('child_changed', snap => {
+                handleScheduleChildChange(snap);
+              });
+
               scheduleRef.on('child_removed', snap => {
-                const id = snap.key;
-                if (!id) return;
-                const idx = scheduleItems.findIndex(it => it.id === id);
-                if (idx >= 0) {
-                  scheduleItems.splice(idx, 1);
-                  selectedScheduleIds.delete(id);
-                  syncLastCloudPayloadCache();
-                  render();
-                }
+                const key = snap.key;
+                const val = snap.val();
+                const realId = (val && val.id) || key;
+                if (!realId && !key) return;
+                scheduleItems = scheduleItems.filter(it => it.id !== realId && it.id !== key);
+                selectedScheduleIds.delete(realId);
+                selectedScheduleIds.delete(key);
+                syncLastCloudPayloadCache();
+                render();
               });
             });
           }
