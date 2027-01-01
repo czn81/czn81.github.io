@@ -1260,14 +1260,25 @@
       var p = new URLSearchParams(location.search);
       var v = p.get('view') || (location.hash ? location.hash.replace(/^#/, '') : '');
       window.__IS_PRICE_SHARE__ = (v === 'price');
+      window.__IS_SCHEDULE_SHARE__ = (v === 'schedule');
     })();
   </script>
+
+  <!-- CloudBase SDK（内核 + 登录 + 数据库 + 实时监听） -->
+  <script src="https://static.cloudbase.net/cloudbase-js-sdk/latest/cloudbase.full.js"></script>
+
   <script>
-    if (!window.__IS_PRICE_SHARE__) {
-      document.write('<script src="https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-app-compat.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-database-compat.js"><\/script>');
+    if (!window.__IS_PRICE_SHARE__ && !window.__IS_SCHEDULE_SHARE__) {
+      // 完整管理页才需要 mathjs 和 xlsx
+      var s1 = document.createElement('script');
+      s1.src = 'https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js';
+      s1.async = false;
+      document.head.appendChild(s1);
+
+      var s2 = document.createElement('script');
+      s2.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+      s2.async = false;
+      document.head.appendChild(s2);
     }
   </script>
   <script>
@@ -1282,9 +1293,12 @@
         if (data !== undefined) console.log(head, data);
         else console.log(head);
       }
-      const FIREBASE_DB_URL = 'https://order-sync-910a5-default-rtdb.firebaseio.com';
+      // ===== CloudBase 配置 =====
+      const CLOUDBASE_ENV_ID = 'kskbl-zdjdwkzkbl';   // ← 替换成你自己的 CloudBase 环境 ID
+      const CLOUDBASE_REGION = 'ap-shanghai';   // 默认上海，按你创建环境时选的地域填
 
-      const FIREBASE_PATHS = {
+      // 集合名映射（和原来 Firebase 的路径一一对应）
+      const CLOUDBASE_COLLECTIONS = {
         scheduleItems: 'scheduleItems',
         scheduleArchive: 'scheduleArchive',
         companies: 'companies',
@@ -1296,6 +1310,11 @@
         reconImports: 'reconImports',
         priceData: 'priceData'
       };
+
+      let cbApp = null;
+      let cbDb = null;
+      let cbAuth = null;
+      let cbReady = false;
 
       const SHARE_VIEW_PARAM = 'schedule';
       const isScheduleShareView = (() => {
@@ -4049,33 +4068,35 @@
       }
 
       async function importReconTxt(text) {
-        // 先拉取云端最新的 reconImports（此节点已不监听）
-        if (cloudSyncReady && typeof firebase !== 'undefined' && firebase.apps.length) {
+        if (cloudSyncReady && cbReady && cbDb) {
           try {
-            const snap = await firebase.database().ref(FIREBASE_PATHS.reconImports).once('value');
-            const val = snap.val();
-            if (val && typeof val === 'object') reconImports = val;
+            const res = await cbDb.collection(CLOUDBASE_COLLECTIONS.reconImports).doc('all').get();
+            const doc = res.data && res.data[0];
+            if (doc && doc.data && typeof doc.data === 'object') {
+              reconImports = doc.data;
+            }
           } catch (e) {
             console.error('拉取 reconImports 失败:', e);
           }
         }
+
         const lines = String(text).split(/\r?\n/);
         let count = 0;
         let skippedMissing = 0;
         let skippedCash = 0;
+        let importsChanged = false;
 
-        // 建立交期系统单号索引
         const scheduleBySysNo = new Map();
         scheduleItems.forEach(s => {
           const no = String(s.systemNo || '').trim();
           if (no) scheduleBySysNo.set(no, s);
         });
 
-        // 先清理已有的无效导入映射（交期里不存在，或已变成现金公司）
         Object.keys(reconImports).forEach(sysNo => {
           const sch = scheduleBySysNo.get(sysNo);
           if (!sch || !isMonthlyCompany(sch.companyId)) {
             delete reconImports[sysNo];
+            importsChanged = true;
           }
         });
 
@@ -4097,28 +4118,31 @@
           if (!sysNo) return;
 
           const sch = scheduleBySysNo.get(sysNo);
-
-          // 系统单号不在交期记录里：不导入
           if (!sch) {
             skippedMissing++;
             return;
           }
 
-          // 对应公司不是月结（是现金）：不导入
           if (!isMonthlyCompany(sch.companyId)) {
             skippedCash++;
             return;
           }
 
-          reconImports[sysNo] = {
-            outboundNo: outboundNo || '',
-            trackingNo: trackingNo || ''
-          };
+          const oldImp = reconImports[sysNo] || {};
+          const newOut = outboundNo || '';
+          const newTrack = trackingNo || '';
+          if (oldImp.outboundNo !== newOut || oldImp.trackingNo !== newTrack) {
+            reconImports[sysNo] = { outboundNo: newOut, trackingNo: newTrack };
+            importsChanged = true;
+          }
 
           const exist = reconItems.find(it => it.systemNo === sysNo);
           if (exist) {
-            exist.outboundNo = outboundNo || '';
-            exist.trackingNo = trackingNo || '';
+            if ((exist.outboundNo || '') !== newOut || (exist.trackingNo || '') !== newTrack) {
+              exist.outboundNo = newOut;
+              exist.trackingNo = newTrack;
+              pushReconItemToCloud(exist);
+            }
           }
 
           count++;
@@ -4134,6 +4158,7 @@
           return;
         }
 
+        if (importsChanged) pushReconImportsToCloud();
         saveAll();
         render();
         alert(
@@ -4377,31 +4402,155 @@
         reconImports: ''
       };
 
+      let currentPushTimer = null;
+
+      function pushCurrentToCloud() {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        clearTimeout(currentPushTimer);
+        currentPushTimer = setTimeout(() => {
+          if (!cloudSyncReady || cloudApplyingRemote) return;
+          if (!cbReady || !cbDb) return;
+          cbDb.collection(CLOUDBASE_COLLECTIONS.current)
+            .doc('current')
+            .set(sanitizeForFirebase({
+              items: currentItems,
+              name: currentName,
+              companyId: currentCompanyId
+            }))
+            .catch(err => console.error('current 同步失败:', err));
+        }, 500);
+      }
+
+      function pushRecordToCloud(rec) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!rec || !rec.id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.records)
+          .doc(rec.id)
+          .set(sanitizeForFirebase(rec))
+          .catch(err => console.error('record 同步失败:', err));
+      }
+
+      function removeRecordFromCloud(id) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.records)
+          .doc(id)
+          .remove()
+          .catch(err => console.error('record 删除失败:', err));
+      }
+
+      function pushCompanyToCloud(c) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!c || !c.id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.companies)
+          .doc(c.id)
+          .set(sanitizeForFirebase(c))
+          .catch(err => console.error('company 同步失败:', err));
+      }
+
+      function removeCompanyFromCloud(id) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.companies)
+          .doc(id)
+          .remove()
+          .catch(err => console.error('company 删除失败:', err));
+      }
+
+      function pushStockItemToCloud(it) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!it || !it.id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.stockItems)
+          .doc(it.id)
+          .set(sanitizeForFirebase(it))
+          .catch(err => console.error('stockItem 同步失败:', err));
+      }
+
+      function removeStockItemFromCloud(id) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.stockItems)
+          .doc(id)
+          .remove()
+          .catch(err => console.error('stockItem 删除失败:', err));
+      }
+
+      function pushReconItemToCloud(it) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!it || !it.id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.reconItems)
+          .doc(it.id)
+          .set(sanitizeForFirebase(it))
+          .catch(err => console.error('reconItem 同步失败:', err));
+      }
+
+      function removeReconItemFromCloud(id) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.reconItems)
+          .doc(id)
+          .remove()
+          .catch(err => console.error('reconItem 删除失败:', err));
+      }
+
+      function pushReconStatementToCloud(stmt) {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        if (!stmt || !stmt.id) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.reconStatements)
+          .doc(stmt.id)
+          .set(sanitizeForFirebase(stmt))
+          .catch(err => console.error('reconStatement 同步失败:', err));
+      }
+
+      function pushReconImportsToCloud() {
+        if (isPriceShareView || isScheduleShareView) return;
+        if (!isFullAccess) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
+        cbDb.collection(CLOUDBASE_COLLECTIONS.reconImports)
+          .doc('all')
+          .set(sanitizeForFirebase({ data: reconImports }))
+          .catch(err => console.error('reconImports 同步失败:', err));
+      }
+
       function queuePushToCloud() {
         perfLog('queuePushToCloud 被调用');
         if (isPriceShareView || isScheduleShareView) return;
         if (!isFullAccess) return;
         if (!cloudSyncReady || cloudApplyingRemote) return;
-        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+        if (!cbReady || !cbDb) return;
 
-        clearTimeout(cloudPushTimer);
-        cloudPushTimer = setTimeout(() => {
-          if (!cloudSyncReady || cloudApplyingRemote) return;
-          const db = firebase.database();
-
-          // 完整链接：只同步其他模块；scheduleItems 交给单条/全量函数处理
-          db.ref(FIREBASE_PATHS.companies).set(sanitizeForFirebase(companies)).catch(console.error);
-          db.ref(FIREBASE_PATHS.records).set(sanitizeForFirebase(records)).catch(console.error);
-          db.ref(FIREBASE_PATHS.current).set(sanitizeForFirebase({
-            items: currentItems,
-            name: currentName,
-            companyId: currentCompanyId
-          })).catch(console.error);
-          db.ref(FIREBASE_PATHS.stockItems).set(sanitizeForFirebase(stockItems)).catch(console.error);
-          db.ref(FIREBASE_PATHS.reconItems).set(sanitizeForFirebase(reconItems)).catch(console.error);
-          db.ref(FIREBASE_PATHS.reconStatements).set(sanitizeForFirebase(reconStatements)).catch(console.error);
-          db.ref(FIREBASE_PATHS.reconImports).set(sanitizeForFirebase(reconImports)).catch(console.error);
-        }, 50);
+        pushCurrentToCloud();
       }
 
       /* ---------------- 交期按 id 单条同步 ---------------- */
@@ -4466,33 +4615,35 @@
       function pushScheduleArchiveItemToCloud(rec) {
         if (!cloudSyncReady || cloudApplyingRemote) return;
         if (!rec || !rec.id) return;
-        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+        if (!cbReady || !cbDb) return;
 
-        firebase.database()
-          .ref(FIREBASE_PATHS.scheduleArchive + '/' + rec.id)
+        cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleArchive)
+          .doc(rec.id)
           .set(sanitizeForFirebase(rec))
           .catch(err => console.error('归档交期同步失败:', err));
       }
 
       function removeScheduleArchiveItemFromCloud(id) {
         if (!cloudSyncReady || cloudApplyingRemote) return;
-        if (!id || typeof firebase === 'undefined' || !firebase.apps.length) return;
+        if (!id || !cbReady || !cbDb) return;
 
-        firebase.database()
-          .ref(FIREBASE_PATHS.scheduleArchive + '/' + id)
+        cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleArchive)
+          .doc(id)
           .remove()
           .catch(err => console.error('删除归档交期失败:', err));
       }
 
       function ensureScheduleArchiveLoaded() {
         if (scheduleArchiveLoaded || scheduleArchiveLoading) return;
-        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+        if (!cbReady || !cbDb) return;
 
         scheduleArchiveLoading = true;
-        const ref = firebase.database().ref(FIREBASE_PATHS.scheduleArchive);
+        const col = cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleArchive);
 
-        ref.once('value', snap => {
-          scheduleArchiveItems = normalizeScheduleCloudList(snap.val());
+        col.get().then(res => {
+          const docs = res.data || [];
+          const val = docs.map(doc => ({ ...doc, id: doc._id || doc.id }));
+          scheduleArchiveItems = normalizeScheduleCloudList(val);
           scheduleArchiveLoaded = true;
           scheduleArchiveLoading = false;
 
@@ -4506,14 +4657,19 @@
 
           if (!scheduleArchiveListening) {
             scheduleArchiveListening = true;
-            ref.on('value', snap2 => {
-              scheduleArchiveItems = normalizeScheduleCloudList(snap2.val());
-              scheduleItems = dedupeScheduleRecords([
-                ...scheduleItems.filter(it => !it.completed),
-                ...scheduleArchiveItems
-              ]);
-              syncReconFromSchedule();
-              renderAfterCloudUpdate();
+            col.watch({
+              onChange: snapshot => {
+                const docs2 = snapshot.docs || [];
+                const val2 = docs2.map(doc => ({ ...doc, id: doc._id || doc.id }));
+                scheduleArchiveItems = normalizeScheduleCloudList(val2);
+                scheduleItems = dedupeScheduleRecords([
+                  ...scheduleItems.filter(it => !it.completed),
+                  ...scheduleArchiveItems
+                ]);
+                syncReconFromSchedule();
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('scheduleArchive 监听错误:', err)
             });
           }
         }).catch(err => {
@@ -4524,7 +4680,7 @@
 
       function pushScheduleItemToCloud(rec) {
         if (!cloudSyncReady || cloudApplyingRemote) return;
-        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+        if (!cbReady || !cbDb) return;
         if (!rec || !rec.id) return;
 
         if (rec.completed) {
@@ -4532,62 +4688,60 @@
           return;
         }
 
-        firebase.database()
-          .ref(FIREBASE_PATHS.scheduleItems + '/' + rec.id)
+        cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleItems)
+          .doc(rec.id)
           .set(sanitizeForFirebase(rec))
           .catch(err => console.error('单条交期同步失败:', err));
       }
 
       function removeScheduleItemFromCloud(id) {
         if (!cloudSyncReady || cloudApplyingRemote) return;
-        if (!id || typeof firebase === 'undefined' || !firebase.apps.length) return;
+        if (!id || !cbReady || !cbDb) return;
 
-        firebase.database()
-          .ref(FIREBASE_PATHS.scheduleItems + '/' + id)
+        cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleItems)
+          .doc(id)
           .remove()
           .catch(err => console.error('删除交期云端记录失败:', err));
       }
 
       function queuePushAllScheduleToCloud() {
         perfLog('queuePushAllScheduleToCloud 被调用', { total: scheduleItems.length });
-        if (!cloudSyncReady || cloudApplyingRemote) {
-          perfLog('queuePushAllScheduleToCloud 跳过（cloudSyncReady=' + cloudSyncReady + ', applying=' + cloudApplyingRemote + '）');
-          return;
-        }
-        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!cbReady || !cbDb) return;
 
         const __t0 = performance.now();
-        const db = firebase.database();
-        const openMap = {};
-        const archiveMap = {};
+        const openTasks = [];
+        const archiveTasks = [];
 
         scheduleItems.forEach(it => {
           if (!it || !it.id) return;
-          if (it.completed) archiveMap[it.id] = it;
-          else openMap[it.id] = it;
+          if (it.completed) {
+            archiveTasks.push(
+              cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleArchive)
+                .doc(it.id)
+                .set(sanitizeForFirebase(it))
+            );
+          } else {
+            openTasks.push(
+              cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleItems)
+                .doc(it.id)
+                .set(sanitizeForFirebase(it))
+            );
+          }
         });
 
-        db.ref(FIREBASE_PATHS.scheduleItems)
-          .set(sanitizeForFirebase(openMap))
-          .then(() => {
-            perfLog('queuePushAllScheduleToCloud 未完成上传完成', {
-              ms: (performance.now() - __t0).toFixed(0),
-              count: Object.keys(openMap).length
-            });
-          })
-          .catch(err => console.error('未完成交期同步失败:', err));
-
-        if (Object.keys(archiveMap).length) {
-          db.ref(FIREBASE_PATHS.scheduleArchive)
-            .update(sanitizeForFirebase(archiveMap))
-            .then(() => {
-              perfLog('queuePushAllScheduleToCloud 归档上传完成', {
-                ms: (performance.now() - __t0).toFixed(0),
-                count: Object.keys(archiveMap).length
-              });
-            })
-            .catch(err => console.error('归档交期同步失败:', err));
-        }
+        Promise.allSettled([...openTasks, ...archiveTasks]).then(results => {
+          const failed = results.filter(r => r.status === 'rejected');
+          perfLog('queuePushAllScheduleToCloud 上传完成', {
+            ms: (performance.now() - __t0).toFixed(0),
+            open: openTasks.length,
+            archive: archiveTasks.length,
+            failed: failed.length
+          });
+          if (failed.length) {
+            console.error('全量交期同步部分失败:', failed.map(f => f.reason));
+          }
+        });
       }
 
       function syncLastCloudPayloadCache() {
@@ -4658,8 +4812,8 @@
       }
 
       function pushPriceDataOnly() {
-        if (typeof firebase === 'undefined' || !firebase.apps.length) {
-          alert('Firebase 未初始化');
+        if (!cbReady || !cbDb) {
+          alert('CloudBase 未初始化或未登录');
           return;
         }
 
@@ -4681,24 +4835,24 @@
         }
 
         const payload = sanitizeForFirebase({
-          domestic: (typeof PRICE_DATA !== 'undefined' && Array.isArray(PRICE_DATA.domestic)) ? PRICE_DATA.domestic : [],
-          tbi: (typeof PRICE_DATA !== 'undefined' && Array.isArray(PRICE_DATA.tbi)) ? PRICE_DATA.tbi : [],
-          inline: (typeof INLINE_PRICE_DATA !== 'undefined' && INLINE_PRICE_DATA) ? INLINE_PRICE_DATA : {},
-          kk: (typeof KK_PRICE_DATA !== 'undefined' && KK_PRICE_DATA) ? KK_PRICE_DATA : {},
-          lm: (typeof LM_PRICE_DATA !== 'undefined' && LM_PRICE_DATA) ? LM_PRICE_DATA : {},
-          fd: (typeof FD_PRICE_DATA !== 'undefined' && FD_PRICE_DATA) ? FD_PRICE_DATA : {}
+          domestic: PRICE_DATA.domestic || [],
+          tbi: PRICE_DATA.tbi || [],
+          inline: INLINE_PRICE_DATA || {},
+          kk: KK_PRICE_DATA || {},
+          lm: LM_PRICE_DATA || {},
+          fd: FD_PRICE_DATA || {}
         });
 
-        console.log('准备上传 priceData 节点：', Object.keys(payload));
-        const safePayload = encodeFirebaseKeys(payload);
-
-        firebase.database().ref('priceData').set(safePayload).then(() => {
-          console.log('priceData 上传成功');
-          alert('牌价已成功上传到云端！');
-        }).catch(err => {
-          console.error('priceData 上传失败:', err);
-          alert('上传失败：' + err.message);
-        });
+        cbDb.collection(CLOUDBASE_COLLECTIONS.priceData)
+          .doc('all')
+          .set(payload)
+          .then(() => {
+            alert('牌价已成功上传到云端！');
+          })
+          .catch(err => {
+            console.error('priceData 上传失败:', err);
+            alert('上传失败：' + err.message);
+          });
       }
 
       window.pushPriceDataToCloud = pushPriceDataOnly;
@@ -4758,20 +4912,36 @@
       }
 
       async function loadPriceDataViaRest() {
-        perfLog('REST 加载牌价开始');
+        perfLog('CloudBase 加载牌价开始');
         const t0 = performance.now();
-        const modules = ['domestic', 'tbi', 'inline', 'kk', 'lm', 'fd'];
 
         try {
-          const results = await Promise.all(modules.map(async key => {
-            const res = await fetch(FIREBASE_DB_URL + '/priceData/' + key + '.json');
-            if (!res.ok) throw new Error(key + ' HTTP ' + res.status);
-            const data = await res.json();
-            return [key, data];
-          }));
+          if (typeof cloudbase === 'undefined') {
+            throw new Error('CloudBase SDK 未加载');
+          }
+
+          if (!cbApp) {
+            cbApp = cloudbase.init({ env: CLOUDBASE_ENV_ID });
+            cbAuth = cbApp.auth({ persistence: 'local' });
+            cbDb = cbApp.database();
+          }
+
+          const loginState = await cbAuth.getLoginState();
+          if (!loginState) {
+            await cbAuth.signInAnonymously();
+          }
+          cbReady = true;
+
+          // 牌价统一存在 priceData 集合的 all 文档里
+          const res = await cbDb.collection(CLOUDBASE_COLLECTIONS.priceData).doc('all').get();
+          const doc = res.data && res.data[0] ? res.data[0] : null;
 
           const raw = {};
-          results.forEach(([k, v]) => { raw[k] = v; });
+          if (doc) {
+            const { _id, ...rest } = doc;
+            Object.assign(raw, rest);
+          }
+
           const decoded = decodeFirebaseKeys(raw);
 
           const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
@@ -4797,7 +4967,7 @@
           Object.assign(FD_PRICE_DATA, nextFd);
 
           cloudSyncReady = true;
-          perfLog('REST 加载牌价完成', { ms: (performance.now() - t0).toFixed(0) });
+          perfLog('CloudBase 加载牌价完成', { ms: (performance.now() - t0).toFixed(0) });
 
           renderPriceBrandUI();
           renderInlinePriceModelOptions();
@@ -4806,11 +4976,11 @@
           if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
           if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
           render();
+          document.documentElement.classList.remove('pre-hide-layout');
         } catch (err) {
-          console.error('REST 加载牌价失败:', err);
-          perfLog('REST 加载牌价失败', String(err));
+          console.error('CloudBase 加载牌价失败:', err);
+          perfLog('CloudBase 加载牌价失败', String(err));
 
-          // 失败也先把界面放出来，避免一直空白
           cloudSyncReady = true;
           renderPriceBrandUI();
           renderInlinePriceModelOptions();
@@ -4819,35 +4989,51 @@
           if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
           if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
           render();
+          document.documentElement.classList.remove('pre-hide-layout');
         }
       }
 
       async function loadScheduleShareViaRest() {
-        perfLog('REST 加载交期分享数据开始');
+        perfLog('CloudBase 加载交期分享数据开始');
         const t0 = performance.now();
 
         try {
+          if (typeof cloudbase === 'undefined') {
+            throw new Error('CloudBase SDK 未加载');
+          }
+
+          if (!cbApp) {
+            cbApp = cloudbase.init({ env: CLOUDBASE_ENV_ID });
+            cbAuth = cbApp.auth({ persistence: 'local' });
+            cbDb = cbApp.database();
+          }
+
+          const loginState = await cbAuth.getLoginState();
+          if (!loginState) {
+            await cbAuth.signInAnonymously();
+          }
+          cbReady = true;
+
           const [scheduleRes, companiesRes] = await Promise.all([
-            fetch(FIREBASE_DB_URL + '/scheduleItems.json'),
-            fetch(FIREBASE_DB_URL + '/companies.json')
+            cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleItems).limit(1000).get(),
+            cbDb.collection(CLOUDBASE_COLLECTIONS.companies).limit(1000).get()
           ]);
 
-          const [scheduleVal, companiesVal] = await Promise.all([
-            scheduleRes.json(),
-            companiesRes.json()
-          ]);
+          const scheduleDocs = scheduleRes.data || [];
+          const companiesDocs = companiesRes.data || [];
 
+          const scheduleVal = scheduleDocs.map(doc => ({ ...doc, id: doc._id || doc.id }));
           const remoteSchedule = normalizeScheduleCloudList(scheduleVal);
-          const remoteCompanies = companiesVal && typeof companiesVal === 'object'
-            ? toCloudArray(companiesVal)
-                .filter(c => c && typeof c.name === 'string' && c.name.trim())
-                .map(c => ({
-                  id: c.id || genId(),
-                  name: c.name.trim(),
-                  shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
-                  settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
-                }))
-            : [];
+
+          const remoteCompanies = companiesDocs
+            .map(doc => ({ ...doc, id: doc._id || doc.id }))
+            .filter(c => c && typeof c.name === 'string' && c.name.trim())
+            .map(c => ({
+              id: c.id || genId(),
+              name: c.name.trim(),
+              shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
+              settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
+            }));
 
           cloudApplyingRemote = true;
           scheduleItems = remoteSchedule;
@@ -4855,7 +5041,7 @@
           cloudApplyingRemote = false;
 
           cloudSyncReady = true;
-          perfLog('REST 加载交期分享数据完成', {
+          perfLog('CloudBase 加载交期分享数据完成', {
             ms: (performance.now() - t0).toFixed(0),
             schedule: scheduleItems.length,
             companies: companies.length
@@ -4864,18 +5050,11 @@
           render();
           document.documentElement.classList.remove('pre-hide-layout');
 
-          if (typeof firebase !== 'undefined') {
-            if (!firebase.apps.length) {
-              firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
-            }
-
-            const db = firebase.database();
-            db.ref('.info/connected').on('value', s => {
-              perfLog('Firebase 连接状态', s.val());
-            });
-
-            db.ref(FIREBASE_PATHS.scheduleItems).on('value', snap => {
-              const val = snap.val();
+          // 首屏后挂实时监听，接管后续协同修改
+          cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleItems).watch({
+            onChange: snapshot => {
+              const docs = snapshot.docs || [];
+              const val = docs.map(doc => ({ ...doc, id: doc._id || doc.id }));
               const remoteAll = normalizeScheduleCloudList(val);
               if (JSON.stringify(remoteAll) === JSON.stringify(scheduleItems)) return;
 
@@ -4883,157 +5062,15 @@
               scheduleItems = remoteAll;
               cloudApplyingRemote = false;
               renderAfterCloudUpdate();
-            });
-
-            db.ref(FIREBASE_PATHS.companies).on('value', snap => {
-              const val = snap.val();
-              const remote = val && typeof val === 'object'
-                ? toCloudArray(val)
-                    .filter(c => c && typeof c.name === 'string' && c.name.trim())
-                    .map(c => ({
-                      id: c.id || genId(),
-                      name: c.name.trim(),
-                      shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
-                      settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
-                    }))
-                : [];
-              if (JSON.stringify(remote) === JSON.stringify(companies)) return;
-
-              cloudApplyingRemote = true;
-              companies = remote;
-              cloudApplyingRemote = false;
-              renderAfterCloudUpdate();
-            });
-          }
-
-        } catch (err) {
-          console.error('REST 加载交期分享数据失败:', err);
-          perfLog('REST 加载交期分享数据失败', String(err));
-
-          cloudSyncReady = true;
-          render();
-          document.documentElement.classList.remove('pre-hide-layout');
-        }
-      }
-
-      function initCloudSync() {
-        perfLog('initCloudSync 开始');
-
-        if (isPriceShareView) {
-          loadPriceDataViaRest();
-          return;
-        }
-
-        if (isScheduleShareView) {
-          loadScheduleShareViaRest();
-          return;
-        }
-
-        if (typeof firebase === 'undefined') {
-          console.warn('Firebase SDK 未加载，云端同步不可用');
-          return;
-        }
-
-        try {
-          if (!firebase.apps.length) {
-            firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
-          }
-
-          const db = firebase.database();
-          db.ref('.info/connected').on('value', s => {
-            perfLog('Firebase 连接状态', s.val());
+            },
+            onError: err => console.error('scheduleItems 监听错误:', err)
           });
 
-          if (CLOUD_WATCHED_KEYS.includes('scheduleItems')) {
-            let firstScheduleSnapshot = true;
-
-            db.ref(FIREBASE_PATHS.scheduleItems).on('value', snap => {
-              handleCloudFirstSnapshot('scheduleItems');
-              const __t0 = performance.now();
-              const __rawVal = snap.val();
-              perfLog('cloud scheduleItems 到达', {
-                rawKeys: __rawVal && typeof __rawVal === 'object' ? Object.keys(__rawVal).length : 0
-              });
-
-              const val = snap.val();
-              const __tClean = performance.now();
-              const remoteAll = normalizeScheduleCloudList(val);
-              perfLog('cloud scheduleItems 规范化完成', {
-                ms: (performance.now() - __tClean).toFixed(0),
-                total: remoteAll.length,
-                open: remoteAll.filter(it => !it.completed).length,
-                archived: remoteAll.filter(it => it.completed).length
-              });
-              const remoteOpen = remoteAll.filter(it => !it.completed);
-              const remoteArchived = remoteAll.filter(it => it.completed);
-
-              if (firstScheduleSnapshot) {
-                firstScheduleSnapshot = false;
-
-                if (remoteArchived.length) {
-                  const archiveMap = {};
-                  remoteArchived.forEach(it => {
-                    if (it.id) archiveMap[it.id] = it;
-                  });
-                  firebase.database()
-                    .ref(FIREBASE_PATHS.scheduleArchive)
-                    .update(sanitizeForFirebase(archiveMap))
-                    .catch(console.error);
-
-                  const openMap = {};
-                  remoteOpen.forEach(it => {
-                    if (it.id) openMap[it.id] = it;
-                  });
-                  firebase.database()
-                    .ref(FIREBASE_PATHS.scheduleItems)
-                    .set(sanitizeForFirebase(openMap))
-                    .catch(console.error);
-                }
-              }
-
-              const merged = dedupeScheduleRecords([
-                ...remoteOpen,
-                ...scheduleArchiveItems
-              ]);
-
-              const __tCmp = performance.now();
-              const __same = JSON.stringify(merged) === JSON.stringify(scheduleItems);
-              perfLog('cloud scheduleItems 比较完成', {
-                ms: (performance.now() - __tCmp).toFixed(0),
-                same: __same,
-                merged: merged.length
-              });
-              if (__same) {
-                perfLog('cloud scheduleItems 处理完成（无变化）', {
-                  totalMs: (performance.now() - __t0).toFixed(0),
-                  count: scheduleItems.length
-                });
-                renderAfterCloudUpdate();
-                return;
-              }
-
-              cloudApplyingRemote = true;
-              scheduleItems = merged;
-              cloudApplyingRemote = false;
-
-              perfLog('cloud scheduleItems 处理完成', {
-                totalMs: (performance.now() - __t0).toFixed(0),
-                count: scheduleItems.length
-              });
-              renderAfterCloudUpdate();
-            });
-          }
-
-          if (CLOUD_WATCHED_KEYS.includes('companies')) {
-            db.ref(FIREBASE_PATHS.companies).on('value', snap => {
-              handleCloudFirstSnapshot('companies');
-              const __t0 = performance.now();
-              const val = snap.val();
-              perfLog('cloud companies 到达', {
-                count: val && typeof val === 'object' ? Object.keys(val).length : 0
-              });
-              if (val == null) return;
-              const remote = toCloudArray(val)
+          cbDb.collection(CLOUDBASE_COLLECTIONS.companies).watch({
+            onChange: snapshot => {
+              const docs = snapshot.docs || [];
+              const remote = docs
+                .map(doc => ({ ...doc, id: doc._id || doc.id }))
                 .filter(c => c && typeof c.name === 'string' && c.name.trim())
                 .map(c => ({
                   id: c.id || genId(),
@@ -5041,254 +5078,425 @@
                   shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
                   settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
                 }));
-              if (JSON.stringify(remote) === JSON.stringify(companies)) {
-                perfLog('cloud companies 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
+
+              if (JSON.stringify(remote) === JSON.stringify(companies)) return;
+
               cloudApplyingRemote = true;
               companies = remote;
               cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              perfLog('cloud companies 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: companies.length });
               renderAfterCloudUpdate();
+            },
+            onError: err => console.error('companies 监听错误:', err)
+          });
+
+        } catch (err) {
+          console.error('CloudBase 加载交期分享数据失败:', err);
+          perfLog('CloudBase 加载交期分享数据失败', String(err));
+
+          cloudSyncReady = true;
+          render();
+          document.documentElement.classList.remove('pre-hide-layout');
+        }
+      }
+
+      async function initCloudSync() {
+        perfLog('initCloudSync 开始');
+        if (typeof cloudbase === 'undefined') {
+          console.warn('CloudBase SDK 未加载，云端同步不可用');
+          return;
+        }
+
+        try {
+          if (!cbApp) {
+            cbApp = cloudbase.init({ env: CLOUDBASE_ENV_ID });
+            cbAuth = cbApp.auth({ persistence: 'local' });
+            cbDb = cbApp.database();
+          }
+
+          const loginState = await cbAuth.getLoginState();
+          if (!loginState) {
+            await cbAuth.signInAnonymously();
+          }
+          cbReady = true;
+          perfLog('CloudBase 匿名登录成功');
+
+          // 1. scheduleItems（未完成）
+          if (CLOUD_WATCHED_KEYS.includes('scheduleItems')) {
+            let firstScheduleSnapshot = true;
+
+            cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleItems).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('scheduleItems');
+                const __t0 = performance.now();
+                const docs = snapshot.docs || [];
+                perfLog('cloud scheduleItems 到达', { rawKeys: docs.length });
+
+                const val = docs.map(doc => ({ ...doc, id: doc._id || doc.id }));
+                const __tClean = performance.now();
+                const remoteAll = normalizeScheduleCloudList(val);
+                perfLog('cloud scheduleItems 规范化完成', {
+                  ms: (performance.now() - __tClean).toFixed(0),
+                  total: remoteAll.length,
+                  open: remoteAll.filter(it => !it.completed).length,
+                  archived: remoteAll.filter(it => it.completed).length
+                });
+
+                const remoteOpen = remoteAll.filter(it => !it.completed);
+                const remoteArchived = remoteAll.filter(it => it.completed);
+
+                if (firstScheduleSnapshot) {
+                  firstScheduleSnapshot = false;
+
+                  if (remoteArchived.length) {
+                    remoteArchived.forEach(it => {
+                      if (!it.id) return;
+                      cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleArchive).doc(it.id).set(sanitizeForFirebase(it)).catch(console.error);
+                      cbDb.collection(CLOUDBASE_COLLECTIONS.scheduleItems).doc(it.id).remove().catch(console.error);
+                    });
+                  }
+                }
+
+                const merged = dedupeScheduleRecords([
+                  ...remoteOpen,
+                  ...scheduleArchiveItems
+                ]);
+
+                const __tCmp = performance.now();
+                const __same = JSON.stringify(merged) === JSON.stringify(scheduleItems);
+                perfLog('cloud scheduleItems 比较完成', {
+                  ms: (performance.now() - __tCmp).toFixed(0),
+                  same: __same,
+                  merged: merged.length
+                });
+                if (__same) {
+                  perfLog('cloud scheduleItems 处理完成（无变化）', {
+                    totalMs: (performance.now() - __t0).toFixed(0),
+                    count: scheduleItems.length
+                  });
+                  renderAfterCloudUpdate();
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                scheduleItems = merged;
+                cloudApplyingRemote = false;
+
+                perfLog('cloud scheduleItems 处理完成', {
+                  totalMs: (performance.now() - __t0).toFixed(0),
+                  count: scheduleItems.length
+                });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('scheduleItems 监听错误:', err)
             });
           }
 
+          // 2. companies
+          if (CLOUD_WATCHED_KEYS.includes('companies')) {
+            cbDb.collection(CLOUDBASE_COLLECTIONS.companies).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('companies');
+                const __t0 = performance.now();
+                const docs = snapshot.docs || [];
+                perfLog('cloud companies 到达', { count: docs.length });
+                if (!docs.length) return;
+
+                const remote = docs.map(doc => ({ ...doc, id: doc._id || doc.id }))
+                  .filter(c => c && typeof c.name === 'string' && c.name.trim())
+                  .map(c => ({
+                    id: c.id || genId(),
+                    name: c.name.trim(),
+                    shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
+                    settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
+                  }));
+
+                if (JSON.stringify(remote) === JSON.stringify(companies)) {
+                  perfLog('cloud companies 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                companies = remote;
+                cloudApplyingRemote = false;
+                syncLastCloudPayloadCache();
+                perfLog('cloud companies 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: companies.length });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('companies 监听错误:', err)
+            });
+          }
+
+          // 3. records
           if (CLOUD_WATCHED_KEYS.includes('records')) {
-            db.ref(FIREBASE_PATHS.records).on('value', snap => {
-              handleCloudFirstSnapshot('records');
-              const __t0 = performance.now();
-              const __val = snap.val();
-              perfLog('cloud records 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
-              const val = snap.val();
-              if (val == null) return;
-              const remote = toCloudArray(val).map(r => ({
-                id: r.id || genId(),
-                createdAt: r.createdAt || Date.now(),
-                name: typeof r.name === 'string' ? r.name : '',
-                ordered: !!r.ordered,
-                roundTen: !!r.roundTen,
-                roundHundred: !!r.roundHundred,
-                companyId: typeof r.companyId === 'string' ? r.companyId : null,
-                companyName: typeof r.companyName === 'string' ? r.companyName : '',
-                items: cleanItems(r.items)
-              })).filter(r => r.items.length > 0);
-              if (JSON.stringify(remote) === JSON.stringify(records)) {
-                perfLog('cloud records 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
-              cloudApplyingRemote = true;
-              records = remote;
-              cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              perfLog('cloud records 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: records.length });
-              renderAfterCloudUpdate();
+            cbDb.collection(CLOUDBASE_COLLECTIONS.records).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('records');
+                const __t0 = performance.now();
+                const docs = snapshot.docs || [];
+                perfLog('cloud records 到达', { count: docs.length });
+                if (!docs.length) return;
+
+                const val = docs.map(doc => ({ ...doc, id: doc._id || doc.id }));
+                const remote = toCloudArray(val).map(r => ({
+                  id: r.id || genId(),
+                  createdAt: r.createdAt || Date.now(),
+                  name: typeof r.name === 'string' ? r.name : '',
+                  ordered: !!r.ordered,
+                  roundTen: !!r.roundTen,
+                  roundHundred: !!r.roundHundred,
+                  companyId: typeof r.companyId === 'string' ? r.companyId : null,
+                  companyName: typeof r.companyName === 'string' ? r.companyName : '',
+                  items: cleanItems(r.items)
+                })).filter(r => r.items.length > 0);
+
+                if (JSON.stringify(remote) === JSON.stringify(records)) {
+                  perfLog('cloud records 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                records = remote;
+                cloudApplyingRemote = false;
+                syncLastCloudPayloadCache();
+                perfLog('cloud records 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: records.length });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('records 监听错误:', err)
             });
           }
 
+          // 4. current（集合 current 下的单个文档 _id = 'current'）
           if (CLOUD_WATCHED_KEYS.includes('current')) {
-            db.ref(FIREBASE_PATHS.current).on('value', snap => {
-              handleCloudFirstSnapshot('current');
-              const __t0 = performance.now();
-              const __val = snap.val();
-              perfLog('cloud current 到达', __val ? {
-                items: Array.isArray(__val.items) ? __val.items.length : Object.keys(__val.items || {}).length
-              } : null);
-              const val = snap.val();
-              if (val == null) return;
-              const remoteItems = cleanItems(toCloudArray(val.items));
-              const remoteName = typeof val.name === 'string' ? val.name : '';
-              const remoteCompanyId = typeof val.companyId === 'string' ? val.companyId : null;
-              if (
-                JSON.stringify(remoteItems) === JSON.stringify(currentItems) &&
-                remoteName === currentName &&
-                remoteCompanyId === currentCompanyId
-              ) {
-                perfLog('cloud current 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
-              cloudApplyingRemote = true;
-              currentItems = remoteItems;
-              currentName = remoteName;
-              currentCompanyId = remoteCompanyId;
-              if (roundNameInput) roundNameInput.value = currentName;
-              cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              perfLog('cloud current 处理完成', { ms: (performance.now() - __t0).toFixed(0) });
-              renderAfterCloudUpdate();
+            cbDb.collection(CLOUDBASE_COLLECTIONS.current).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('current');
+                const __t0 = performance.now();
+                const doc = snapshot.docs && snapshot.docs[0];
+                const val = doc || null;
+                perfLog('cloud current 到达', val ? {
+                  items: Array.isArray(val.items) ? val.items.length : Object.keys(val.items || {}).length
+                } : null);
+                if (!val) return;
+
+                const remoteItems = cleanItems(toCloudArray(val.items));
+                const remoteName = typeof val.name === 'string' ? val.name : '';
+                const remoteCompanyId = typeof val.companyId === 'string' ? val.companyId : null;
+                if (
+                  JSON.stringify(remoteItems) === JSON.stringify(currentItems) &&
+                  remoteName === currentName &&
+                  remoteCompanyId === currentCompanyId
+                ) {
+                  perfLog('cloud current 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                currentItems = remoteItems;
+                currentName = remoteName;
+                currentCompanyId = remoteCompanyId;
+                if (roundNameInput) roundNameInput.value = currentName;
+                cloudApplyingRemote = false;
+                syncLastCloudPayloadCache();
+                perfLog('cloud current 处理完成', { ms: (performance.now() - __t0).toFixed(0) });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('current 监听错误:', err)
             });
           }
 
+          // 5. stockItems
           if (CLOUD_WATCHED_KEYS.includes('stockItems')) {
-            db.ref(FIREBASE_PATHS.stockItems).on('value', snap => {
-              handleCloudFirstSnapshot('stockItems');
-              const __t0 = performance.now();
-              const __val = snap.val();
-              perfLog('cloud stockItems 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
-              const val = snap.val();
-              if (val == null) return;
-              const remote = cleanStock(toCloudArray(val));
-              if (JSON.stringify(remote) === JSON.stringify(stockItems)) {
-                perfLog('cloud stockItems 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
-              cloudApplyingRemote = true;
-              stockItems = remote;
-              cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              perfLog('cloud stockItems 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: stockItems.length });
-              renderAfterCloudUpdate();
+            cbDb.collection(CLOUDBASE_COLLECTIONS.stockItems).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('stockItems');
+                const __t0 = performance.now();
+                const docs = snapshot.docs || [];
+                perfLog('cloud stockItems 到达', { count: docs.length });
+                if (!docs.length) return;
+
+                const val = docs.map(doc => ({ ...doc, id: doc._id || doc.id }));
+                const remote = cleanStock(toCloudArray(val));
+                if (JSON.stringify(remote) === JSON.stringify(stockItems)) {
+                  perfLog('cloud stockItems 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                stockItems = remote;
+                cloudApplyingRemote = false;
+                syncLastCloudPayloadCache();
+                perfLog('cloud stockItems 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: stockItems.length });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('stockItems 监听错误:', err)
             });
           }
 
+          // 6. reconItems
           if (CLOUD_WATCHED_KEYS.includes('reconItems')) {
-            db.ref(FIREBASE_PATHS.reconItems).on('value', snap => {
-              handleCloudFirstSnapshot('reconItems');
-              const __t0 = performance.now();
-              const __val = snap.val();
-              perfLog('cloud reconItems 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
-              const val = snap.val();
-              if (val == null) return;
-              const remote = cleanRecon(toCloudArray(val));
-              if (JSON.stringify(remote) === JSON.stringify(reconItems)) {
-                perfLog('cloud reconItems 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
-              cloudApplyingRemote = true;
-              reconItems = remote;
-              cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              perfLog('cloud reconItems 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: reconItems.length });
-              renderAfterCloudUpdate();
+            cbDb.collection(CLOUDBASE_COLLECTIONS.reconItems).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('reconItems');
+                const __t0 = performance.now();
+                const docs = snapshot.docs || [];
+                perfLog('cloud reconItems 到达', { count: docs.length });
+                if (!docs.length) return;
+
+                const val = docs.map(doc => ({ ...doc, id: doc._id || doc.id }));
+                const remote = cleanRecon(toCloudArray(val));
+                if (JSON.stringify(remote) === JSON.stringify(reconItems)) {
+                  perfLog('cloud reconItems 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                reconItems = remote;
+                cloudApplyingRemote = false;
+                syncLastCloudPayloadCache();
+                perfLog('cloud reconItems 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: reconItems.length });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('reconItems 监听错误:', err)
             });
           }
 
+          // 7. reconStatements
           if (CLOUD_WATCHED_KEYS.includes('reconStatements')) {
-            db.ref(FIREBASE_PATHS.reconStatements).on('value', snap => {
-              handleCloudFirstSnapshot('reconStatements');
-              const __t0 = performance.now();
-              const __val = snap.val();
-              perfLog('cloud reconStatements 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
-              const val = snap.val();
-              if (val == null) return;
-              const remote = cleanReconStatements(toCloudArray(val));
-              if (JSON.stringify(remote) === JSON.stringify(reconStatements)) {
-                perfLog('cloud reconStatements 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
-              cloudApplyingRemote = true;
-              reconStatements = remote;
-              cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              perfLog('cloud reconStatements 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: reconStatements.length });
-              renderAfterCloudUpdate();
+            cbDb.collection(CLOUDBASE_COLLECTIONS.reconStatements).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('reconStatements');
+                const __t0 = performance.now();
+                const docs = snapshot.docs || [];
+                perfLog('cloud reconStatements 到达', { count: docs.length });
+                if (!docs.length) return;
+
+                const val = docs.map(doc => ({ ...doc, id: doc._id || doc.id }));
+                const remote = cleanReconStatements(toCloudArray(val));
+                if (JSON.stringify(remote) === JSON.stringify(reconStatements)) {
+                  perfLog('cloud reconStatements 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                reconStatements = remote;
+                cloudApplyingRemote = false;
+                syncLastCloudPayloadCache();
+                perfLog('cloud reconStatements 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: reconStatements.length });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('reconStatements 监听错误:', err)
             });
           }
 
+          // 8. reconImports（集合 reconImports 下单个文档 _id = 'all'，字段 data 存对象）
           if (CLOUD_WATCHED_KEYS.includes('reconImports')) {
-            db.ref(FIREBASE_PATHS.reconImports).on('value', snap => {
-              handleCloudFirstSnapshot('reconImports');
-              const __t0 = performance.now();
-              const __val = snap.val();
-              perfLog('cloud reconImports 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
-              const val = snap.val();
-              if (val == null) return;
-              const remote = (val && typeof val === 'object') ? val : {};
-              if (JSON.stringify(remote) === JSON.stringify(reconImports)) {
-                perfLog('cloud reconImports 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
-              cloudApplyingRemote = true;
-              reconImports = remote;
-              cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              perfLog('cloud reconImports 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: Object.keys(reconImports).length });
-              renderAfterCloudUpdate();
+            cbDb.collection(CLOUDBASE_COLLECTIONS.reconImports).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('reconImports');
+                const __t0 = performance.now();
+                const doc = snapshot.docs && snapshot.docs[0];
+                const val = doc && doc.data && typeof doc.data === 'object' ? doc.data : {};
+                perfLog('cloud reconImports 到达', { count: Object.keys(val).length });
+
+                if (JSON.stringify(val) === JSON.stringify(reconImports)) {
+                  perfLog('cloud reconImports 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
+
+                cloudApplyingRemote = true;
+                reconImports = val;
+                cloudApplyingRemote = false;
+                syncLastCloudPayloadCache();
+                perfLog('cloud reconImports 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: Object.keys(reconImports).length });
+                renderAfterCloudUpdate();
+              },
+              onError: err => console.error('reconImports 监听错误:', err)
             });
           }
 
+          // 9. priceData（集合 priceData 下单个文档 _id = 'all'）
           if (CLOUD_WATCHED_KEYS.includes('priceData')) {
-            db.ref(FIREBASE_PATHS.priceData).on('value', snap => {
-              handleCloudFirstSnapshot('priceData');
-              const __t0 = performance.now();
-              const val = snap.val();
+            cbDb.collection(CLOUDBASE_COLLECTIONS.priceData).watch({
+              onChange: snapshot => {
+                handleCloudFirstSnapshot('priceData');
+                const __t0 = performance.now();
+                const doc = snapshot.docs && snapshot.docs[0];
+                const val = doc || null;
 
-              perfLog('cloud priceData 到达', {
-                hasData: !!val && typeof val === 'object',
-                domestic: val && val.domestic && typeof val.domestic === 'object' ? Object.keys(val.domestic).length : 0,
-                tbi: val && val.tbi && typeof val.tbi === 'object' ? Object.keys(val.tbi).length : 0,
-                inline: val && val.inline && typeof val.inline === 'object' ? Object.keys(val.inline).length : 0,
-                kk: val && val.kk && typeof val.kk === 'object' ? Object.keys(val.kk).length : 0,
-                lm: val && val.lm && typeof val.lm === 'object' ? Object.keys(val.lm).length : 0,
-                fd: val && val.fd && typeof val.fd === 'object' ? Object.keys(val.fd).length : 0
-              });
+                perfLog('cloud priceData 到达', {
+                  hasData: !!val,
+                  domestic: val && val.domestic && typeof val.domestic === 'object' ? Object.keys(val.domestic).length : 0,
+                  tbi: val && val.tbi && typeof val.tbi === 'object' ? Object.keys(val.tbi).length : 0,
+                  inline: val && val.inline && typeof val.inline === 'object' ? Object.keys(val.inline).length : 0,
+                  kk: val && val.kk && typeof val.kk === 'object' ? Object.keys(val.kk).length : 0,
+                  lm: val && val.lm && typeof val.lm === 'object' ? Object.keys(val.lm).length : 0,
+                  fd: val && val.fd && typeof val.fd === 'object' ? Object.keys(val.fd).length : 0
+                });
 
-              if (!val || typeof val !== 'object') return;
+                if (!val || typeof val !== 'object') return;
 
-              const __tDec = performance.now();
-              const decoded = decodeFirebaseKeys(val);
-              perfLog('cloud priceData decode 完成', { ms: (performance.now() - __tDec).toFixed(0) });
+                const { _id, ...raw } = val;
+                const __tDec = performance.now();
+                const decoded = decodeFirebaseKeys(raw);
+                perfLog('cloud priceData decode 完成', { ms: (performance.now() - __tDec).toFixed(0) });
 
-              const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
-              const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
-              const nextInline = (decoded.inline && typeof decoded.inline === 'object') ? decoded.inline : {};
-              const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
-              const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
-              const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
+                const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
+                const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
+                const nextInline = (decoded.inline && typeof decoded.inline === 'object') ? decoded.inline : {};
+                const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
+                const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
+                const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
 
-              const __tCmp = performance.now();
-              const __same =
-                JSON.stringify(nextDomestic) === JSON.stringify(PRICE_DATA.domestic) &&
-                JSON.stringify(nextTbi) === JSON.stringify(PRICE_DATA.tbi) &&
-                JSON.stringify(nextInline) === JSON.stringify(INLINE_PRICE_DATA) &&
-                JSON.stringify(nextKk) === JSON.stringify(KK_PRICE_DATA) &&
-                JSON.stringify(nextLm) === JSON.stringify(LM_PRICE_DATA) &&
-                JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA);
-              perfLog('cloud priceData 比较完成', {
-                ms: (performance.now() - __tCmp).toFixed(0),
-                same: __same
-              });
+                const __tCmp = performance.now();
+                const __same =
+                  JSON.stringify(nextDomestic) === JSON.stringify(PRICE_DATA.domestic) &&
+                  JSON.stringify(nextTbi) === JSON.stringify(PRICE_DATA.tbi) &&
+                  JSON.stringify(nextInline) === JSON.stringify(INLINE_PRICE_DATA) &&
+                  JSON.stringify(nextKk) === JSON.stringify(KK_PRICE_DATA) &&
+                  JSON.stringify(nextLm) === JSON.stringify(LM_PRICE_DATA) &&
+                  JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA);
+                perfLog('cloud priceData 比较完成', { ms: (performance.now() - __tCmp).toFixed(0), same: __same });
 
-              if (__same) {
-                perfLog('cloud priceData 处理完成（无变化）', { totalMs: (performance.now() - __t0).toFixed(0) });
-                return;
-              }
+                if (__same) {
+                  perfLog('cloud priceData 处理完成（无变化）', { totalMs: (performance.now() - __t0).toFixed(0) });
+                  return;
+                }
 
-              cloudApplyingRemote = true;
-              try {
-                PRICE_DATA.domestic = nextDomestic;
-                PRICE_DATA.tbi = nextTbi;
+                cloudApplyingRemote = true;
+                try {
+                  PRICE_DATA.domestic = nextDomestic;
+                  PRICE_DATA.tbi = nextTbi;
 
-                Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
-                Object.assign(INLINE_PRICE_DATA, nextInline);
+                  Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
+                  Object.assign(INLINE_PRICE_DATA, nextInline);
 
-                Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
-                Object.assign(KK_PRICE_DATA, nextKk);
+                  Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
+                  Object.assign(KK_PRICE_DATA, nextKk);
 
-                Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
-                Object.assign(LM_PRICE_DATA, nextLm);
+                  Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
+                  Object.assign(LM_PRICE_DATA, nextLm);
 
-                Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
-                Object.assign(FD_PRICE_DATA, nextFd);
-              } catch (e) {
-                console.error('同步牌价失败:', e);
-              }
-              cloudApplyingRemote = false;
+                  Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
+                  Object.assign(FD_PRICE_DATA, nextFd);
+                } catch (e) {
+                  console.error('同步牌价失败:', e);
+                }
+                cloudApplyingRemote = false;
 
-              renderPriceBrandUI();
-              renderInlinePriceModelOptions();
-              renderKkPriceModelOptions();
-              if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
-              if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
-              if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+                renderPriceBrandUI();
+                renderInlinePriceModelOptions();
+                renderKkPriceModelOptions();
+                if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+                if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
+                if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
 
-              perfLog('cloud priceData 处理完成', { totalMs: (performance.now() - __t0).toFixed(0) });
+                perfLog('cloud priceData 处理完成', { totalMs: (performance.now() - __t0).toFixed(0) });
+              },
+              onError: err => console.error('priceData 监听错误:', err)
             });
           }
 
-          perfLog('所有 Firebase 监听器已注册');
-          const chooseBtn = document.getElementById('chooseDirBtn');
-          if (chooseBtn) chooseBtn.style.display = 'none';
+          perfLog('所有 CloudBase 监听器已注册');
           const statusEl = document.getElementById('storageStatus');
           if (statusEl) {
             statusEl.textContent = '已连接云端同步';
@@ -5651,6 +5859,7 @@
             const v = nameInput.value.trim();
             if (v) {
               c.name = v;
+              pushCompanyToCloud(c);
               saveAll();
               render();
             } else {
@@ -5665,6 +5874,7 @@
           shortInput.value = c.shortName || '';
           shortInput.addEventListener('change', () => {
             c.shortName = shortInput.value.trim();
+            pushCompanyToCloud(c);
             saveAll();
             render();
           });
@@ -5677,6 +5887,7 @@
             if (confirm(`确定删除公司「${c.name}」吗？`)) {
               companies.splice(idx, 1);
               if (currentCompanyId === c.id) currentCompanyId = null;
+              removeCompanyFromCloud(c.id);
               saveAll();
               render();
             }
@@ -5689,6 +5900,7 @@
           settlementSelect.value = c.settlementType === 'cash' ? 'cash' : 'monthly';
           settlementSelect.addEventListener('change', () => {
             c.settlementType = settlementSelect.value;
+            pushCompanyToCloud(c);
             saveAll();
             render();
           });
@@ -5740,7 +5952,9 @@
           return;
         }
         if (!confirm(`确定删除已勾选的 ${selectedStockIds.size} 条库存记录吗？`)) return;
+        const ids = Array.from(selectedStockIds);
         stockItems = stockItems.filter(it => !selectedStockIds.has(it.id));
+        ids.forEach(id => removeStockItemFromCloud(id));
         selectedStockIds.clear();
         saveAll();
         render();
@@ -5878,10 +6092,31 @@
         return !!(c && c.settlementType !== 'cash');
       }
 
+      function isReconItemEqual(a, b) {
+        if (!a || !b) return false;
+        return (
+          a.systemNo === b.systemNo &&
+          a.companyId === b.companyId &&
+          (a.customerNo || '') === (b.customerNo || '') &&
+          (a.model || '') === (b.model || '') &&
+          (a.modelName || '') === (b.modelName || '') &&
+          Number(a.qty || 0) === Number(b.qty || 0) &&
+          Number(a.price || 0) === Number(b.price || 0) &&
+          Number(a.listPrice || 0) === Number(b.listPrice || 0) &&
+          (a.date || '') === (b.date || '') &&
+          (a.processNo || '') === (b.processNo || '') &&
+          (a.outboundNo || '') === (b.outboundNo || '') &&
+          (a.trackingNo || '') === (b.trackingNo || '') &&
+          !!a.closed === !!b.closed &&
+          (a.statementId || '') === (b.statementId || '') &&
+          (a.statementName || '') === (b.statementName || '')
+        );
+      }
+
       function syncReconFromSchedule() {
         if (!scheduleArchiveLoaded) return;
-        const eligible = new Map();
 
+        const eligible = new Map();
         scheduleItems.forEach(rec => {
           if (!rec.completed) return;
           if (!isMonthlyCompany(rec.companyId)) return;
@@ -5892,11 +6127,14 @@
 
         const oldMap = new Map(reconItems.map(it => [it.systemNo, it]));
         const next = [];
+        const toPush = [];
+        const nextSysNos = new Set();
 
         eligible.forEach((sch, sysNo) => {
+          nextSysNos.add(sysNo);
           const old = oldMap.get(sysNo);
           const imp = reconImports[sysNo] || {};
-          next.push({
+          const merged = {
             id: old ? old.id : genId(),
             systemNo: sysNo,
             companyId: sch.companyId,
@@ -5914,10 +6152,26 @@
             statementId: old ? (old.statementId || '') : '',
             statementName: old ? (old.statementName || '') : '',
             createdAt: old ? old.createdAt : (sch.createdAt || Date.now())
-          });
+          };
+
+          if (old && isReconItemEqual(old, merged)) {
+            next.push(old);
+          } else {
+            next.push(merged);
+            toPush.push(merged);
+          }
         });
 
-        // 清理无效导入映射：交期里不存在，或公司不是月结
+        const toRemove = [];
+        reconItems.forEach(old => {
+          const sysNo = String(old.systemNo || '').trim();
+          if (!nextSysNos.has(sysNo)) {
+            toRemove.push(old);
+          }
+        });
+
+        // 清理无效导入映射
+        let importsChanged = false;
         const validSysNos = new Set();
         scheduleItems.forEach(rec => {
           if (!isMonthlyCompany(rec.companyId)) return;
@@ -5927,10 +6181,15 @@
         Object.keys(reconImports).forEach(sysNo => {
           if (!validSysNos.has(sysNo)) {
             delete reconImports[sysNo];
+            importsChanged = true;
           }
         });
 
         reconItems = next;
+
+        toPush.forEach(it => pushReconItemToCloud(it));
+        toRemove.forEach(it => removeReconItemFromCloud(it.id));
+        if (importsChanged) pushReconImportsToCloud();
       }
 
       function getFilteredScheduleItems(ignoreCompany) {
@@ -6556,6 +6815,7 @@
             } else {
               rec.closed = true;
             }
+            pushReconItemToCloud(rec);
             saveAll();
             render();
           });
@@ -6816,8 +7076,9 @@
               rec.orderNo = orderNo;
               rec.date = date;
               rec.items = cleanedItems;
+              pushStockItemToCloud(rec);
             } else {
-              stockItems.push({
+              const newItem = {
                 id: genId(),
                 companyId,
                 processNo,
@@ -6825,7 +7086,9 @@
                 date,
                 items: cleanedItems,
                 createdAt: Date.now()
-              });
+              };
+              stockItems.push(newItem);
+              pushStockItemToCloud(newItem);
             }
             return null;
           }
@@ -7260,12 +7523,14 @@
               createdAt: Date.now()
             };
             reconStatements.push(stmt);
+            pushReconStatementToCloud(stmt);
 
             reconItems.forEach(it => {
               if (selectedIds.has(it.id)) {
                 it.closed = true;
                 it.statementId = stmt.id;
                 it.statementName = stmt.name;
+                pushReconItemToCloud(it);
               }
             });
 
@@ -7289,6 +7554,12 @@
         modalTitle.textContent = title;
         modalBody.innerHTML = '';
 
+        let changeTimer = null;
+        function debouncedOnChange() {
+          clearTimeout(changeTimer);
+          changeTimer = setTimeout(() => onChange(), 300);
+        }
+
         const nameRow = document.createElement('div');
         nameRow.className = 'name-row';
         const nameInput = document.createElement('input');
@@ -7299,7 +7570,7 @@
         nameInput.addEventListener('input', () => {
           setName(nameInput.value);
           modalTitle.textContent = (nameInput.value.trim() || '未命名记录') + ' 明细';
-          onChange();
+          debouncedOnChange();
         });
         nameRow.appendChild(nameInput);
         modalBody.appendChild(nameRow);
@@ -7366,12 +7637,12 @@
             exprEl.addEventListener('input', () => {
               it.expression = exprEl.value;
               recalc();
-              onChange();
+              debouncedOnChange();
             });
 
             noteEl.addEventListener('input', () => {
               it.note = noteEl.value;
-              onChange();
+              debouncedOnChange();
             });
 
             const delBtn = document.createElement('button');
@@ -7465,7 +7736,9 @@
         errorEl.textContent = '';
         messageEl.textContent = '已保存为报价记录';
         setTimeout(() => { if (messageEl.textContent === '已保存为报价记录') messageEl.textContent = ''; }, 1500);
-        saveAll();
+
+        pushRecordToCloud(rec);   // 新记录单条推送
+        saveAll();                // 推空 current + 其他集合过渡期全量写
         render();
       }
 
@@ -7720,6 +7993,7 @@
           tenCheckbox.addEventListener('change', () => {
             rec.roundTen = tenCheckbox.checked;
             if (rec.roundTen) rec.roundHundred = false;
+            pushRecordToCloud(rec);
             render();
             saveAll();
           });
@@ -7735,6 +8009,7 @@
           hundredCheckbox.addEventListener('change', () => {
             rec.roundHundred = hundredCheckbox.checked;
             if (rec.roundHundred) rec.roundTen = false;
+            pushRecordToCloud(rec);
             render();
             saveAll();
           });
@@ -7770,7 +8045,7 @@
             openDetailModal(
               rec.items,
               displayName + ' 明细',
-              () => { saveAll(); render(); },
+              () => { pushRecordToCloud(rec); saveAll(); render(); },
               () => rec.name,
               (v) => { rec.name = v; modalTitle.textContent = (v.trim() || '未命名记录') + ' 明细'; },
               () => rec.companyId,
@@ -7791,6 +8066,7 @@
             if (confirm(`确定删除「${displayName}」吗？`)) {
               records.splice(idx, 1);
               if (justClosedId === rec.id) justClosedId = null;
+              removeRecordFromCloud(rec.id);
               render();
               saveAll();
             }
@@ -7927,8 +8203,10 @@
           alert('公司已存在');
           return;
         }
-        companies.push({ id: genId(), name, shortName: '', settlementType: 'monthly' });
+        const newComp = { id: genId(), name, shortName: '', settlementType: 'monthly' };
+        companies.push(newComp);
         newCompanyInput.value = '';
+        pushCompanyToCloud(newComp);
         saveAll();
         render();
       });
