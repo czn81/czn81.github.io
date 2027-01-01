@@ -55,6 +55,29 @@
     }
     .login-box .error { text-align: left; margin-bottom: 8px; min-height: 18px; }
   </style>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var view = params.get('view') || '';
+      if (!view && location.hash) view = location.hash.replace(/^#/, '');
+      var isScheduleShare = view === 'schedule';
+      var isPriceShare = view === 'price';
+      var isShare = isScheduleShare || isPriceShare;
+
+      var root = document.documentElement;
+      if (isShare) {
+        root.classList.add('pre-hide-layout');
+      } else {
+        var authed = localStorage.getItem('full_access_ok_v1') === '1' ||
+                    sessionStorage.getItem('full_access_ok_v1') === '1';
+        if (!authed) {
+          root.classList.add('pre-hide-layout', 'pre-auth-needed');
+        }
+      }
+    })();
+  </script>
+
   <style>
     /* ================= 1. 基础与提示行 ================= */
     * { box-sizing: border-box; }
@@ -888,27 +911,6 @@
       display: none !important;
     }
   </style>
-  <script>
-    (function () {
-      var params = new URLSearchParams(location.search);
-      var view = params.get('view') || '';
-      if (!view && location.hash) view = location.hash.replace(/^#/, '');
-      var isScheduleShare = view === 'schedule';
-      var isPriceShare = view === 'price';
-      var isShare = isScheduleShare || isPriceShare;
-
-      var root = document.documentElement;
-      if (isShare) {
-        root.classList.add('pre-hide-layout');
-      } else {
-        var authed = localStorage.getItem('full_access_ok_v1') === '1' ||
-                    sessionStorage.getItem('full_access_ok_v1') === '1';
-        if (!authed) {
-          root.classList.add('pre-hide-layout', 'pre-auth-needed');
-        }
-      }
-    })();
-  </script>
 </head>
 <body>
   <div id="loginGate" class="login-gate" role="dialog" aria-modal="true">
