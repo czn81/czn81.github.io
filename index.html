@@ -1,58 +1,60 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  /* 初始隐藏布局，防止闪现 */
-  html.pre-hide-layout .layout { display: none !important; }
-
-  /* 登录门：默认隐藏，需要密码时显示 */
-  .login-gate {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: #f7f7fb;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-    padding: 16px;
-  }
-  html.pre-auth-needed #loginGate { display: flex !important; }
-  .login-box {
-    background: #fff;
-    border-radius: 12px;
-    padding: 24px;
-    width: 100%;
-    max-width: 340px;
-    box-shadow: 0 4px 16px rgba(0,0,0,.12);
-    text-align: center;
-  }
-  .login-box h2 { margin: 0 0 16px; font-size: 1.1rem; color: #111827; }
-  .login-box input {
-    width: 100%;
-    padding: 10px 12px;
-    font-size: 0.95rem;
-    border: 1px solid #d1d5db;
-    border-radius: 8px;
-    outline: none;
-    box-sizing: border-box;
-    margin-bottom: 8px;
-  }
-  .login-box input:focus {
-    border-color: #2563eb;
-    box-shadow: 0 0 0 2px rgba(37,99,235,.15);
-  }
-  .login-box button {
-    width: 100%;
-    padding: 10px;
-    font-size: 0.95rem;
-    border-radius: 8px;
-  }
-  .login-box .error { text-align: left; margin-bottom: 8px; min-height: 18px; }
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>报价下单记录器</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+  <style>
+    /* 初始隐藏布局，防止闪现 */
+    html.pre-hide-layout .layout { display: none !important; }
+
+    /* 登录门：默认隐藏，需要密码时显示 */
+    .login-gate {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #f7f7fb;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      padding: 16px;
+    }
+    html.pre-auth-needed #loginGate { display: flex !important; }
+    .login-box {
+      background: #fff;
+      border-radius: 12px;
+      padding: 24px;
+      width: 100%;
+      max-width: 340px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.12);
+      text-align: center;
+    }
+    .login-box h2 { margin: 0 0 16px; font-size: 1.1rem; color: #111827; }
+    .login-box input {
+      width: 100%;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      outline: none;
+      box-sizing: border-box;
+      margin-bottom: 8px;
+    }
+    .login-box input:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37,99,235,.15);
+    }
+    .login-box button {
+      width: 100%;
+      padding: 10px;
+      font-size: 0.95rem;
+      border-radius: 8px;
+    }
+    .login-box .error { text-align: left; margin-bottom: 8px; min-height: 18px; }
+  </style>
   <style>
     /* ================= 1. 基础与提示行 ================= */
     * { box-sizing: border-box; }
