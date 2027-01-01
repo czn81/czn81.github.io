@@ -1259,18 +1259,49 @@
     (function () {
       var p = new URLSearchParams(location.search);
       var v = p.get('view') || (location.hash ? location.hash.replace(/^#/, '') : '');
-      window.__IS_PRICE_SHARE__ = (v === 'price');
+      var isPrice = v === 'price';
+      var isSchedule = v === 'schedule';
+      window.__IS_PRICE_SHARE__ = isPrice;
+
+      var urls = [];
+      if (!isPrice && !isSchedule) {
+        urls.push('https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js');
+        urls.push('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+      }
+      if (!isPrice) {
+        urls.push('https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-app-compat.js');
+        urls.push('https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-database-compat.js');
+      }
+
+      if (!urls.length) return;
+
+      window.__APP_SCRIPTS_LOADING__ = true;
+      var remaining = urls.length;
+
+      function done() {
+        remaining--;
+        if (remaining <= 0) {
+          window.__APP_SCRIPTS_LOADING__ = false;
+          if (typeof window.__APP_MAIN__ === 'function') {
+            window.__APP_MAIN__();
+          } else {
+            window.__APP_READY_TO_RUN__ = true;
+          }
+        }
+      }
+
+      urls.forEach(function (src) {
+        var s = document.createElement('script');
+        s.src = src;
+        s.async = false;
+        s.onload = done;
+        s.onerror = done;
+        document.head.appendChild(s);
+      });
     })();
   </script>
   <script>
-    if (!window.__IS_PRICE_SHARE__) {
-      document.write('<script src="https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-app-compat.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-database-compat.js"><\/script>');
-    }
-  </script>
-  <script>
+    window.__APP_MAIN__ = function () {
     (function () {
       const __PERF_START = performance.now();
       let __PERF_AUTH_T0 = null;
@@ -8248,6 +8279,16 @@
 
       init();
     })();
+    };
+
+    if (window.__APP_SCRIPTS_LOADING__) {
+      // 等顶部脚本加载完后由 done() 调用 __APP_MAIN__
+    } else if (window.__APP_READY_TO_RUN__ === true) {
+      window.__APP_READY_TO_RUN__ = false;
+      window.__APP_MAIN__();
+    } else {
+      window.__APP_MAIN__();
+    }
   </script>
 </body>
 </html>
