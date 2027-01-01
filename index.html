@@ -4327,15 +4327,14 @@
         if (cloudSyncReady) scheduleRender();
       }
 
-      function handleCloudFirstSnapshot() {
+      function handleCloudFirstSnapshot(nodeName) {
         cloudSnapshotsDone++;
-        perfLog(`首次快照到达: ${nodeName || '未知'} (${cloudSnapshotsDone}/${CLOUD_TOTAL_NODES})`);
+        perfLog('首次快照到达: ' + (nodeName || '未知') + ' (' + cloudSnapshotsDone + '/' + CLOUD_TOTAL_NODES + ')');
+
         if (cloudSnapshotsDone === CLOUD_TOTAL_NODES) {
           cloudSyncReady = true;
           perfLog('所有首次快照到齐，cloudSyncReady=true');
-          syncLastCloudPayloadCache();
 
-          // 首次加载完成后，如果发现内存里有重复，写回云端一次，清掉重复
           if (!isPriceShareView) {
             const dedupeFn =
               (typeof dedupeScheduleRecords === 'function' && dedupeScheduleRecords) ||
@@ -4352,7 +4351,6 @@
             }
           }
 
-          // 所有节点首次到齐后统一渲染一次，避免右→中→左依次闪
           scheduleRender(0);
         }
       }
