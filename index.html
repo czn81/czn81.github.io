@@ -4864,48 +4864,52 @@
           render();
           document.documentElement.classList.remove('pre-hide-layout');
 
-          // REST 首屏完成后，再挂 WebSocket 监听后续变更
-          const db = firebase.database();
-          db.ref('.info/connected').on('value', s => {
-            perfLog('Firebase 连接状态', s.val());
-          });
+          if (typeof firebase !== 'undefined') {
+            if (!firebase.apps.length) {
+              firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
+            }
 
-          db.ref(FIREBASE_PATHS.scheduleItems).on('value', snap => {
-            const val = snap.val();
-            const remoteAll = normalizeScheduleCloudList(val);
-            if (JSON.stringify(remoteAll) === JSON.stringify(scheduleItems)) return;
+            const db = firebase.database();
+            db.ref('.info/connected').on('value', s => {
+              perfLog('Firebase 连接状态', s.val());
+            });
 
-            cloudApplyingRemote = true;
-            scheduleItems = remoteAll;
-            cloudApplyingRemote = false;
-            renderAfterCloudUpdate();
-          });
+            db.ref(FIREBASE_PATHS.scheduleItems).on('value', snap => {
+              const val = snap.val();
+              const remoteAll = normalizeScheduleCloudList(val);
+              if (JSON.stringify(remoteAll) === JSON.stringify(scheduleItems)) return;
 
-          db.ref(FIREBASE_PATHS.companies).on('value', snap => {
-            const val = snap.val();
-            const remote = val && typeof val === 'object'
-              ? toCloudArray(val)
-                  .filter(c => c && typeof c.name === 'string' && c.name.trim())
-                  .map(c => ({
-                    id: c.id || genId(),
-                    name: c.name.trim(),
-                    shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
-                    settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
-                  }))
-              : [];
-            if (JSON.stringify(remote) === JSON.stringify(companies)) return;
+              cloudApplyingRemote = true;
+              scheduleItems = remoteAll;
+              cloudApplyingRemote = false;
+              renderAfterCloudUpdate();
+            });
 
-            cloudApplyingRemote = true;
-            companies = remote;
-            cloudApplyingRemote = false;
-            renderAfterCloudUpdate();
-          });
+            db.ref(FIREBASE_PATHS.companies).on('value', snap => {
+              const val = snap.val();
+              const remote = val && typeof val === 'object'
+                ? toCloudArray(val)
+                    .filter(c => c && typeof c.name === 'string' && c.name.trim())
+                    .map(c => ({
+                      id: c.id || genId(),
+                      name: c.name.trim(),
+                      shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
+                      settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
+                    }))
+                : [];
+              if (JSON.stringify(remote) === JSON.stringify(companies)) return;
+
+              cloudApplyingRemote = true;
+              companies = remote;
+              cloudApplyingRemote = false;
+              renderAfterCloudUpdate();
+            });
+          }
 
         } catch (err) {
           console.error('REST 加载交期分享数据失败:', err);
           perfLog('REST 加载交期分享数据失败', String(err));
 
-          // 失败也先把页面放出来，避免一直空白
           cloudSyncReady = true;
           render();
           document.documentElement.classList.remove('pre-hide-layout');
