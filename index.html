@@ -1255,10 +1255,21 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" crossorigin="anonymous"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js" crossorigin="anonymous"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js" crossorigin="anonymous"></script>
+  <script>
+    (function () {
+      var p = new URLSearchParams(location.search);
+      var v = p.get('view') || (location.hash ? location.hash.replace(/^#/, '') : '');
+      window.__IS_PRICE_SHARE__ = (v === 'price');
+    })();
+  </script>
+  <script>
+    if (!window.__IS_PRICE_SHARE__) {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js"><\/script>');
+      document.write('<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"><\/script>');
+      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-app-compat.js"><\/script>');
+      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-database-compat.js"><\/script>');
+    }
+  </script>
   <script>
     (function () {
       const __PERF_START = performance.now();
@@ -4746,8 +4757,79 @@
         return dedupeScheduleBySignature(cleanSchedule(rawList));
       }
 
+      async function loadPriceDataViaRest() {
+        perfLog('REST 加载牌价开始');
+        const t0 = performance.now();
+        const modules = ['domestic', 'tbi', 'inline', 'kk', 'lm', 'fd'];
+
+        try {
+          const results = await Promise.all(modules.map(async key => {
+            const res = await fetch(FIREBASE_DB_URL + '/priceData/' + key + '.json');
+            if (!res.ok) throw new Error(key + ' HTTP ' + res.status);
+            const data = await res.json();
+            return [key, data];
+          }));
+
+          const raw = {};
+          results.forEach(([k, v]) => { raw[k] = v; });
+          const decoded = decodeFirebaseKeys(raw);
+
+          const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
+          const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
+          const nextInline = (decoded.inline && typeof decoded.inline === 'object') ? decoded.inline : {};
+          const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
+          const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
+          const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
+
+          PRICE_DATA.domestic = nextDomestic;
+          PRICE_DATA.tbi = nextTbi;
+
+          Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
+          Object.assign(INLINE_PRICE_DATA, nextInline);
+
+          Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
+          Object.assign(KK_PRICE_DATA, nextKk);
+
+          Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
+          Object.assign(LM_PRICE_DATA, nextLm);
+
+          Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
+          Object.assign(FD_PRICE_DATA, nextFd);
+
+          cloudSyncReady = true;
+          perfLog('REST 加载牌价完成', { ms: (performance.now() - t0).toFixed(0) });
+
+          renderPriceBrandUI();
+          renderInlinePriceModelOptions();
+          renderKkPriceModelOptions();
+          if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+          if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
+          if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+          render();
+        } catch (err) {
+          console.error('REST 加载牌价失败:', err);
+          perfLog('REST 加载牌价失败', String(err));
+
+          // 失败也先把界面放出来，避免一直空白
+          cloudSyncReady = true;
+          renderPriceBrandUI();
+          renderInlinePriceModelOptions();
+          renderKkPriceModelOptions();
+          if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+          if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
+          if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+          render();
+        }
+      }
+
       function initCloudSync() {
         perfLog('initCloudSync 开始');
+
+        if (isPriceShareView) {
+          loadPriceDataViaRest();
+          return;
+        }
+
         if (typeof firebase === 'undefined') {
           console.warn('Firebase SDK 未加载，云端同步不可用');
           return;
