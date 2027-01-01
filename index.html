@@ -1186,6 +1186,7 @@
 
       const FIREBASE_PATHS = {
         scheduleItems: 'scheduleItems',
+        scheduleArchive: 'scheduleArchive',
         companies: 'companies',
         records: 'records',
         current: 'current',
@@ -1363,6 +1364,10 @@
       // 新增数据
       let stockItems = [];
       let scheduleItems = [];
+      let scheduleArchiveItems = [];
+      let scheduleArchiveLoaded = false;
+      let scheduleArchiveLoading = false;
+      let scheduleArchiveListening = false;
       let scheduleCloudReady = false;
       let scheduleCloudRef = null;
       let scheduleApplyingRemote = false;
@@ -3866,19 +3871,22 @@
       function removeScheduleBySystemNo(systemNo, exceptId) {
         const key = String(systemNo == null ? '' : systemNo).trim().toLowerCase();
         if (!key) return [];
-        const removedIds = [];
+        const removed = [];
+
         for (let i = scheduleItems.length - 1; i >= 0; i--) {
           const it = scheduleItems[i];
           if (!it) continue;
           if (exceptId && it.id === exceptId) continue;
           const cur = String(it.systemNo == null ? '' : it.systemNo).trim().toLowerCase();
           if (cur === key) {
-            removedIds.push(it.id);
+            removed.push(it);
             selectedScheduleIds.delete(it.id);
             scheduleItems.splice(i, 1);
+            scheduleArchiveItems = scheduleArchiveItems.filter(x => x.id !== it.id);
           }
         }
-        return removedIds;
+
+        return removed;
       }
 
       function importScheduleTxt(text) {
@@ -3895,12 +3903,14 @@
         list.forEach((r, idx) => {
           const companyId = getOrCreateCompanyByName(r.companyName);
 
-          // 系统单号已存在则删除旧记录（包括同批次前面刚导入的重复记录）
-          const removedIds = removeScheduleBySystemNo(r.systemNo, null);
-          removedIds.forEach(id => removeScheduleItemFromCloud(id));
-          replacedCount += removedIds.length;
+          const removedRecords = removeScheduleBySystemNo(r.systemNo, null);
+          removedRecords.forEach(old => {
+            if (old.completed) removeScheduleArchiveItemFromCloud(old.id);
+            else removeScheduleItemFromCloud(old.id);
+          });
+          replacedCount += removedRecords.length;
 
-          scheduleItems.push({
+          const newRec = {
             id: genId(),
             companyId,
             date: r.date,
@@ -3919,7 +3929,16 @@
             completed: !!r.completed,
             invoiced: false,
             createdAt: now + idx
-          });
+          };
+
+          scheduleItems.push(newRec);
+
+          if (newRec.completed) {
+            scheduleArchiveItems = dedupeScheduleRecords([
+              ...scheduleArchiveItems,
+              newRec
+            ]);
+          }
         });
 
         const createdCompanies = companies.length - beforeCompanyCount;
@@ -4197,7 +4216,7 @@
       let cloudSnapshotsDone = 0;
       const FULL_PAGE_WATCHED_KEYS = [
         'scheduleItems', 'companies', 'records', 'current',
-        'stockItems', 'reconItems', 'reconStatements', 'priceData'
+        'stockItems', 'reconItems', 'reconStatements', 'reconImports', 'priceData'
       ];
       const CLOUD_WATCHED_KEYS = isScheduleShareView
         ? ['scheduleItems', 'companies']
@@ -4211,6 +4230,20 @@
         return [];
       }
 
+      let renderBatchTimer = null;
+
+      function scheduleRender(delay) {
+        if (renderBatchTimer) return;
+        renderBatchTimer = setTimeout(() => {
+          renderBatchTimer = null;
+          render();
+        }, delay == null ? 40 : delay);
+      }
+
+      function renderAfterCloudUpdate() {
+        if (cloudSyncReady) scheduleRender();
+      }
+
       function handleCloudFirstSnapshot() {
         cloudSnapshotsDone++;
         if (cloudSnapshotsDone === CLOUD_TOTAL_NODES) {
@@ -4219,14 +4252,23 @@
 
           // 首次加载完成后，如果发现内存里有重复，写回云端一次，清掉重复
           if (!isPriceShareView) {
-            const cleaned = dedupeScheduleBySignature(scheduleItems);
-            if (cleaned.length < scheduleItems.length) {
-              scheduleItems = cleaned;
-              selectedScheduleIds.clear();
-              queuePushAllScheduleToCloud();
-              render();
+            const dedupeFn =
+              (typeof dedupeScheduleRecords === 'function' && dedupeScheduleRecords) ||
+              (typeof dedupeScheduleBySignature === 'function' && dedupeScheduleBySignature) ||
+              null;
+
+            if (dedupeFn) {
+              const cleaned = dedupeFn(scheduleItems);
+              if (cleaned.length < scheduleItems.length) {
+                scheduleItems = cleaned;
+                selectedScheduleIds.clear();
+                queuePushAllScheduleToCloud();
+              }
             }
           }
+
+          // 所有节点首次到齐后统一渲染一次，避免右→中→左依次闪
+          scheduleRender(0);
         }
       }
 
@@ -4276,10 +4318,124 @@
         return map;
       }
 
+      function normalizeScheduleCloudList(val) {
+        if (val == null) return [];
+        let rawList;
+        if (Array.isArray(val)) {
+          rawList = val.map((item, idx) => {
+            if (!item || typeof item !== 'object') return null;
+            return { ...item, id: item.id || String(idx) };
+          }).filter(Boolean);
+        } else if (typeof val === 'object') {
+          rawList = Object.keys(val).map(k => {
+            const item = val[k];
+            if (!item || typeof item !== 'object') return null;
+            return { ...item, id: k };
+          }).filter(Boolean);
+        } else {
+          rawList = [];
+        }
+        return dedupeScheduleRecords(cleanSchedule(rawList));
+      }
+
+      function dedupeScheduleRecords(list) {
+        if (!Array.isArray(list)) return [];
+        const byId = new Map();
+        list.forEach(it => {
+          if (!it) return;
+          const id = it.id || genId();
+          if (!byId.has(id)) byId.set(id, { ...it, id });
+        });
+
+        const bySig = new Map();
+        byId.forEach(it => {
+          const sig = [
+            it.systemNo || '',
+            it.customerNo || '',
+            it.model || '',
+            it.customerModel || '',
+            it.modelCode || '',
+            it.processNo || '',
+            it.date || '',
+            it.qty != null ? String(it.qty) : '',
+            it.price != null ? String(it.price) : '',
+            it.listPrice != null ? String(it.listPrice) : '',
+            it.discount || '',
+            it.note || ''
+          ].join('|');
+          if (!bySig.has(sig)) bySig.set(sig, it);
+        });
+        return Array.from(bySig.values());
+      }
+
+      function pushScheduleArchiveItemToCloud(rec) {
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!rec || !rec.id) return;
+        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+
+        firebase.database()
+          .ref(FIREBASE_PATHS.scheduleArchive + '/' + rec.id)
+          .set(sanitizeForFirebase(rec))
+          .catch(err => console.error('归档交期同步失败:', err));
+      }
+
+      function removeScheduleArchiveItemFromCloud(id) {
+        if (!cloudSyncReady || cloudApplyingRemote) return;
+        if (!id || typeof firebase === 'undefined' || !firebase.apps.length) return;
+
+        firebase.database()
+          .ref(FIREBASE_PATHS.scheduleArchive + '/' + id)
+          .remove()
+          .catch(err => console.error('删除归档交期失败:', err));
+      }
+
+      function ensureScheduleArchiveLoaded() {
+        if (scheduleArchiveLoaded || scheduleArchiveLoading) return;
+        if (typeof firebase === 'undefined' || !firebase.apps.length) return;
+
+        scheduleArchiveLoading = true;
+        const ref = firebase.database().ref(FIREBASE_PATHS.scheduleArchive);
+
+        ref.once('value', snap => {
+          scheduleArchiveItems = normalizeScheduleCloudList(snap.val());
+          scheduleArchiveLoaded = true;
+          scheduleArchiveLoading = false;
+
+          scheduleItems = dedupeScheduleRecords([
+            ...scheduleItems.filter(it => !it.completed),
+            ...scheduleArchiveItems
+          ]);
+
+          syncReconFromSchedule();
+          render();
+
+          if (!scheduleArchiveListening) {
+            scheduleArchiveListening = true;
+            ref.on('value', snap2 => {
+              scheduleArchiveItems = normalizeScheduleCloudList(snap2.val());
+              scheduleItems = dedupeScheduleRecords([
+                ...scheduleItems.filter(it => !it.completed),
+                ...scheduleArchiveItems
+              ]);
+              syncReconFromSchedule();
+              renderAfterCloudUpdate();
+            });
+          }
+        }).catch(err => {
+          scheduleArchiveLoading = false;
+          console.error('加载归档交期失败:', err);
+        });
+      }
+
       function pushScheduleItemToCloud(rec) {
         if (!cloudSyncReady || cloudApplyingRemote) return;
         if (typeof firebase === 'undefined' || !firebase.apps.length) return;
         if (!rec || !rec.id) return;
+
+        if (rec.completed) {
+          pushScheduleArchiveItemToCloud(rec);
+          return;
+        }
 
         firebase.database()
           .ref(FIREBASE_PATHS.scheduleItems + '/' + rec.id)
@@ -4301,10 +4457,25 @@
         if (!cloudSyncReady || cloudApplyingRemote) return;
         if (typeof firebase === 'undefined' || !firebase.apps.length) return;
 
-        firebase.database()
-          .ref(FIREBASE_PATHS.scheduleItems)
-          .set(sanitizeForFirebase(scheduleArrayToCloudMap(scheduleItems)))
-          .catch(err => console.error('全量交期同步失败:', err));
+        const db = firebase.database();
+        const openMap = {};
+        const archiveMap = {};
+
+        scheduleItems.forEach(it => {
+          if (!it || !it.id) return;
+          if (it.completed) archiveMap[it.id] = it;
+          else openMap[it.id] = it;
+        });
+
+        db.ref(FIREBASE_PATHS.scheduleItems)
+          .set(sanitizeForFirebase(openMap))
+          .catch(err => console.error('未完成交期同步失败:', err));
+
+        if (Object.keys(archiveMap).length) {
+          db.ref(FIREBASE_PATHS.scheduleArchive)
+            .update(sanitizeForFirebase(archiveMap))
+            .catch(err => console.error('归档交期同步失败:', err));
+        }
       }
 
       function syncLastCloudPayloadCache() {
@@ -4488,19 +4659,55 @@
           const db = firebase.database();
 
           if (CLOUD_WATCHED_KEYS.includes('scheduleItems')) {
+            let firstScheduleSnapshot = true;
+
             db.ref(FIREBASE_PATHS.scheduleItems).on('value', snap => {
               handleCloudFirstSnapshot();
-              const val = snap.val();
-              if (val == null) return;
 
-              const remote = normalizeScheduleFromCloud(val);
-              if (JSON.stringify(remote) === JSON.stringify(scheduleItems)) return;
+              const val = snap.val();
+              const remoteAll = normalizeScheduleCloudList(val);
+              const remoteOpen = remoteAll.filter(it => !it.completed);
+              const remoteArchived = remoteAll.filter(it => it.completed);
+
+              if (firstScheduleSnapshot) {
+                firstScheduleSnapshot = false;
+
+                if (remoteArchived.length) {
+                  const archiveMap = {};
+                  remoteArchived.forEach(it => {
+                    if (it.id) archiveMap[it.id] = it;
+                  });
+                  firebase.database()
+                    .ref(FIREBASE_PATHS.scheduleArchive)
+                    .update(sanitizeForFirebase(archiveMap))
+                    .catch(console.error);
+
+                  const openMap = {};
+                  remoteOpen.forEach(it => {
+                    if (it.id) openMap[it.id] = it;
+                  });
+                  firebase.database()
+                    .ref(FIREBASE_PATHS.scheduleItems)
+                    .set(sanitizeForFirebase(openMap))
+                    .catch(console.error);
+                }
+              }
+
+              const merged = dedupeScheduleRecords([
+                ...remoteOpen,
+                ...scheduleArchiveItems
+              ]);
+
+              if (JSON.stringify(merged) === JSON.stringify(scheduleItems)) {
+                renderAfterCloudUpdate();
+                return;
+              }
 
               cloudApplyingRemote = true;
-              scheduleItems = remote;
+              scheduleItems = merged;
               cloudApplyingRemote = false;
-              syncLastCloudPayloadCache();
-              render();
+
+              renderAfterCloudUpdate();
             });
           }
 
@@ -4522,7 +4729,7 @@
               companies = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
-              render();
+              renderAfterCloudUpdate();
             });
           }
 
@@ -4547,7 +4754,7 @@
               records = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
-              render();
+              renderAfterCloudUpdate();
             });
           }
 
@@ -4571,7 +4778,7 @@
               if (roundNameInput) roundNameInput.value = currentName;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
-              render();
+              renderAfterCloudUpdate();
             });
           }
 
@@ -4586,7 +4793,7 @@
               stockItems = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
-              render();
+              renderAfterCloudUpdate();
             });
           }
 
@@ -4601,7 +4808,7 @@
               reconItems = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
-              render();
+              renderAfterCloudUpdate();
             });
           }
 
@@ -4616,7 +4823,7 @@
               reconStatements = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
-              render();
+              renderAfterCloudUpdate();
             });
           }
 
@@ -4631,7 +4838,7 @@
               reconImports = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
-              render();
+              renderAfterCloudUpdate();
             });
           }
 
@@ -5284,6 +5491,7 @@
       }
 
       function syncReconFromSchedule() {
+        if (!scheduleArchiveLoaded) return;
         const eligible = new Map();
 
         scheduleItems.forEach(rec => {
@@ -5379,9 +5587,16 @@
           return;
         }
         if (!confirm(`确定删除已勾选的 ${selectedScheduleIds.size} 条交期记录吗？`)) return;
-        const ids = Array.from(selectedScheduleIds);
+
+        const toDelete = scheduleItems.filter(rec => selectedScheduleIds.has(rec.id));
         scheduleItems = scheduleItems.filter(rec => !selectedScheduleIds.has(rec.id));
-        ids.forEach(id => removeScheduleItemFromCloud(id));
+        scheduleArchiveItems = scheduleArchiveItems.filter(rec => !selectedScheduleIds.has(rec.id));
+
+        toDelete.forEach(rec => {
+          if (rec.completed) removeScheduleArchiveItemFromCloud(rec.id);
+          else removeScheduleItemFromCloud(rec.id);
+        });
+
         selectedScheduleIds.clear();
         saveAll();
         render();
@@ -5680,10 +5895,25 @@
             statusBtn.title = rec.completed ? '点击标记为未完成' : '点击标记为已完成';
             statusBtn.addEventListener('click', (e) => {
               e.stopPropagation();
-              rec.completed = !rec.completed;
+              const newCompleted = !rec.completed;
+              rec.completed = newCompleted;
+
+              if (newCompleted) {
+                scheduleArchiveItems = dedupeScheduleRecords([
+                  ...scheduleArchiveItems.filter(x => x.id !== rec.id),
+                  rec
+                ]);
+                removeScheduleItemFromCloud(rec.id);
+                pushScheduleArchiveItemToCloud(rec);
+                if (!scheduleArchiveLoaded) ensureScheduleArchiveLoaded();
+              } else {
+                scheduleArchiveItems = scheduleArchiveItems.filter(x => x.id !== rec.id);
+                removeScheduleArchiveItemFromCloud(rec.id);
+                pushScheduleItemToCloud(rec);
+              }
+
               saveAll();
               render();
-              pushScheduleItemToCloud(rec);
             });
 
             row.appendChild(checkbox);
@@ -6366,8 +6596,12 @@
                 if (confirm(`确定删除「${rec.processNo || '未填流程号'}」这条交期记录吗？`)) {
                   const i = scheduleItems.indexOf(rec);
                   if (i >= 0) scheduleItems.splice(i, 1);
+                  scheduleArchiveItems = scheduleArchiveItems.filter(x => x.id !== rec.id);
                   selectedScheduleIds.delete(rec.id);
-                  removeScheduleItemFromCloud(rec.id);
+
+                  if (rec.completed) removeScheduleArchiveItemFromCloud(rec.id);
+                  else removeScheduleItemFromCloud(rec.id);
+
                   closeFormModalFn();
                   saveAll();
                   render();
@@ -6419,13 +6653,19 @@
             };
 
             if (isEdit) {
-              const removedIds = removeScheduleBySystemNo(payload.systemNo, rec.id);
-              removedIds.forEach(id => removeScheduleItemFromCloud(id));
+              const removedRecords = removeScheduleBySystemNo(payload.systemNo, rec.id);
+              removedRecords.forEach(old => {
+                if (old.completed) removeScheduleArchiveItemFromCloud(old.id);
+                else removeScheduleItemFromCloud(old.id);
+              });
               Object.assign(rec, payload);
               pushScheduleItemToCloud(rec);
             } else {
-              const removedIds = removeScheduleBySystemNo(payload.systemNo, null);
-              removedIds.forEach(id => removeScheduleItemFromCloud(id));
+              const removedRecords = removeScheduleBySystemNo(payload.systemNo, null);
+              removedRecords.forEach(old => {
+                if (old.completed) removeScheduleArchiveItemFromCloud(old.id);
+                else removeScheduleItemFromCloud(old.id);
+              });
               const newRec = {
                 id: genId(),
                 ...payload,
@@ -7337,7 +7577,14 @@
         render();
       });
       scheduleDateFilterEl.addEventListener('change', () => { schedulePage = 1; render(); });
-      scheduleStatusFilterEl.addEventListener('change', () => { schedulePage = 1; render(); });
+      scheduleStatusFilterEl.addEventListener('change', () => {
+        schedulePage = 1;
+        const val = scheduleStatusFilterEl.value;
+        if (val !== 'uncompleted') {
+          ensureScheduleArchiveLoaded();
+        }
+        render();
+      });
 
       scheduleSelectAllBtn.addEventListener('click', toggleSelectAllSchedule);
       scheduleDeleteSelectedBtn.addEventListener('click', deleteSelectedSchedule);
