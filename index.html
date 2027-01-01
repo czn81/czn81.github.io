@@ -1261,6 +1261,16 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js" crossorigin="anonymous"></script>
   <script>
     (function () {
+      const __PERF_START = performance.now();
+      let __PERF_AUTH_T0 = null;
+      function perfLog(label, data) {
+        const now = performance.now();
+        const total = (now - __PERF_START).toFixed(0);
+        const sinceAuth = __PERF_AUTH_T0 ? (now - __PERF_AUTH_T0).toFixed(0) : '-';
+        const head = `[PERF 总${total}ms/登录后${sinceAuth}ms] ${label}`;
+        if (data !== undefined) console.log(head, data);
+        else console.log(head);
+      }
       const FIREBASE_DB_URL = 'https://order-sync-910a5-default-rtdb.firebaseio.com';
 
       const FIREBASE_PATHS = {
@@ -4319,8 +4329,10 @@
 
       function handleCloudFirstSnapshot() {
         cloudSnapshotsDone++;
+        perfLog(`首次快照到达: ${nodeName || '未知'} (${cloudSnapshotsDone}/${CLOUD_TOTAL_NODES})`);
         if (cloudSnapshotsDone === CLOUD_TOTAL_NODES) {
           cloudSyncReady = true;
+          perfLog('所有首次快照到齐，cloudSyncReady=true');
           syncLastCloudPayloadCache();
 
           // 首次加载完成后，如果发现内存里有重复，写回云端一次，清掉重复
@@ -4357,6 +4369,7 @@
       };
 
       function queuePushToCloud() {
+        perfLog('queuePushToCloud 被调用');
         if (isPriceShareView || isScheduleShareView) return;
         if (!isFullAccess) return;
         if (!cloudSyncReady || cloudApplyingRemote) return;
@@ -4527,9 +4540,14 @@
       }
 
       function queuePushAllScheduleToCloud() {
-        if (!cloudSyncReady || cloudApplyingRemote) return;
+        perfLog('queuePushAllScheduleToCloud 被调用', { total: scheduleItems.length });
+        if (!cloudSyncReady || cloudApplyingRemote) {
+          perfLog('queuePushAllScheduleToCloud 跳过（cloudSyncReady=' + cloudSyncReady + ', applying=' + cloudApplyingRemote + '）');
+          return;
+        }
         if (typeof firebase === 'undefined' || !firebase.apps.length) return;
 
+        const __t0 = performance.now();
         const db = firebase.database();
         const openMap = {};
         const archiveMap = {};
@@ -4542,11 +4560,23 @@
 
         db.ref(FIREBASE_PATHS.scheduleItems)
           .set(sanitizeForFirebase(openMap))
+          .then(() => {
+            perfLog('queuePushAllScheduleToCloud 未完成上传完成', {
+              ms: (performance.now() - __t0).toFixed(0),
+              count: Object.keys(openMap).length
+            });
+          })
           .catch(err => console.error('未完成交期同步失败:', err));
 
         if (Object.keys(archiveMap).length) {
           db.ref(FIREBASE_PATHS.scheduleArchive)
             .update(sanitizeForFirebase(archiveMap))
+            .then(() => {
+              perfLog('queuePushAllScheduleToCloud 归档上传完成', {
+                ms: (performance.now() - __t0).toFixed(0),
+                count: Object.keys(archiveMap).length
+              });
+            })
             .catch(err => console.error('归档交期同步失败:', err));
         }
       }
@@ -4719,6 +4749,7 @@
       }
 
       function initCloudSync() {
+        perfLog('initCloudSync 开始');
         if (typeof firebase === 'undefined') {
           console.warn('Firebase SDK 未加载，云端同步不可用');
           return;
@@ -4730,15 +4761,30 @@
           }
 
           const db = firebase.database();
+          db.ref('.info/connected').on('value', s => {
+            perfLog('Firebase 连接状态', s.val());
+          });
 
           if (CLOUD_WATCHED_KEYS.includes('scheduleItems')) {
             let firstScheduleSnapshot = true;
 
             db.ref(FIREBASE_PATHS.scheduleItems).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('scheduleItems');
+              const __t0 = performance.now();
+              const __rawVal = snap.val();
+              perfLog('cloud scheduleItems 到达', {
+                rawKeys: __rawVal && typeof __rawVal === 'object' ? Object.keys(__rawVal).length : 0
+              });
 
               const val = snap.val();
+              const __tClean = performance.now();
               const remoteAll = normalizeScheduleCloudList(val);
+              perfLog('cloud scheduleItems 规范化完成', {
+                ms: (performance.now() - __tClean).toFixed(0),
+                total: remoteAll.length,
+                open: remoteAll.filter(it => !it.completed).length,
+                archived: remoteAll.filter(it => it.completed).length
+              });
               const remoteOpen = remoteAll.filter(it => !it.completed);
               const remoteArchived = remoteAll.filter(it => it.completed);
 
@@ -4771,7 +4817,18 @@
                 ...scheduleArchiveItems
               ]);
 
-              if (JSON.stringify(merged) === JSON.stringify(scheduleItems)) {
+              const __tCmp = performance.now();
+              const __same = JSON.stringify(merged) === JSON.stringify(scheduleItems);
+              perfLog('cloud scheduleItems 比较完成', {
+                ms: (performance.now() - __tCmp).toFixed(0),
+                same: __same,
+                merged: merged.length
+              });
+              if (__same) {
+                perfLog('cloud scheduleItems 处理完成（无变化）', {
+                  totalMs: (performance.now() - __t0).toFixed(0),
+                  count: scheduleItems.length
+                });
                 renderAfterCloudUpdate();
                 return;
               }
@@ -4780,14 +4837,22 @@
               scheduleItems = merged;
               cloudApplyingRemote = false;
 
+              perfLog('cloud scheduleItems 处理完成', {
+                totalMs: (performance.now() - __t0).toFixed(0),
+                count: scheduleItems.length
+              });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('companies')) {
             db.ref(FIREBASE_PATHS.companies).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('companies');
+              const __t0 = performance.now();
               const val = snap.val();
+              perfLog('cloud companies 到达', {
+                count: val && typeof val === 'object' ? Object.keys(val).length : 0
+              });
               if (val == null) return;
               const remote = toCloudArray(val)
                 .filter(c => c && typeof c.name === 'string' && c.name.trim())
@@ -4797,18 +4862,25 @@
                   shortName: typeof c.shortName === 'string' ? c.shortName.trim() : '',
                   settlementType: c.settlementType === 'cash' ? 'cash' : 'monthly'
                 }));
-              if (JSON.stringify(remote) === JSON.stringify(companies)) return;
+              if (JSON.stringify(remote) === JSON.stringify(companies)) {
+                perfLog('cloud companies 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                return;
+              }
               cloudApplyingRemote = true;
               companies = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
+              perfLog('cloud companies 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: companies.length });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('records')) {
             db.ref(FIREBASE_PATHS.records).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('records');
+              const __t0 = performance.now();
+              const __val = snap.val();
+              perfLog('cloud records 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
               const val = snap.val();
               if (val == null) return;
               const remote = toCloudArray(val).map(r => ({
@@ -4822,18 +4894,27 @@
                 companyName: typeof r.companyName === 'string' ? r.companyName : '',
                 items: cleanItems(r.items)
               })).filter(r => r.items.length > 0);
-              if (JSON.stringify(remote) === JSON.stringify(records)) return;
+              if (JSON.stringify(remote) === JSON.stringify(records)) {
+                perfLog('cloud records 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                return;
+              }
               cloudApplyingRemote = true;
               records = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
+              perfLog('cloud records 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: records.length });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('current')) {
             db.ref(FIREBASE_PATHS.current).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('current');
+              const __t0 = performance.now();
+              const __val = snap.val();
+              perfLog('cloud current 到达', __val ? {
+                items: Array.isArray(__val.items) ? __val.items.length : Object.keys(__val.items || {}).length
+              } : null);
               const val = snap.val();
               if (val == null) return;
               const remoteItems = cleanItems(toCloudArray(val.items));
@@ -4843,7 +4924,10 @@
                 JSON.stringify(remoteItems) === JSON.stringify(currentItems) &&
                 remoteName === currentName &&
                 remoteCompanyId === currentCompanyId
-              ) return;
+              ) {
+                perfLog('cloud current 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                return;
+              }
               cloudApplyingRemote = true;
               currentItems = remoteItems;
               currentName = remoteName;
@@ -4851,78 +4935,120 @@
               if (roundNameInput) roundNameInput.value = currentName;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
+              perfLog('cloud current 处理完成', { ms: (performance.now() - __t0).toFixed(0) });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('stockItems')) {
             db.ref(FIREBASE_PATHS.stockItems).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('stockItems');
+              const __t0 = performance.now();
+              const __val = snap.val();
+              perfLog('cloud stockItems 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
               const val = snap.val();
               if (val == null) return;
               const remote = cleanStock(toCloudArray(val));
-              if (JSON.stringify(remote) === JSON.stringify(stockItems)) return;
+              if (JSON.stringify(remote) === JSON.stringify(stockItems)) {
+                perfLog('cloud stockItems 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                return;
+              }
               cloudApplyingRemote = true;
               stockItems = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
+              perfLog('cloud stockItems 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: stockItems.length });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('reconItems')) {
             db.ref(FIREBASE_PATHS.reconItems).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('reconItems');
+              const __t0 = performance.now();
+              const __val = snap.val();
+              perfLog('cloud reconItems 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
               const val = snap.val();
               if (val == null) return;
               const remote = cleanRecon(toCloudArray(val));
-              if (JSON.stringify(remote) === JSON.stringify(reconItems)) return;
+              if (JSON.stringify(remote) === JSON.stringify(reconItems)) {
+                perfLog('cloud reconItems 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                return;
+              }
               cloudApplyingRemote = true;
               reconItems = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
+              perfLog('cloud reconItems 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: reconItems.length });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('reconStatements')) {
             db.ref(FIREBASE_PATHS.reconStatements).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('reconStatements');
+              const __t0 = performance.now();
+              const __val = snap.val();
+              perfLog('cloud reconStatements 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
               const val = snap.val();
               if (val == null) return;
               const remote = cleanReconStatements(toCloudArray(val));
-              if (JSON.stringify(remote) === JSON.stringify(reconStatements)) return;
+              if (JSON.stringify(remote) === JSON.stringify(reconStatements)) {
+                perfLog('cloud reconStatements 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                return;
+              }
               cloudApplyingRemote = true;
               reconStatements = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
+              perfLog('cloud reconStatements 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: reconStatements.length });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('reconImports')) {
             db.ref(FIREBASE_PATHS.reconImports).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('reconImports');
+              const __t0 = performance.now();
+              const __val = snap.val();
+              perfLog('cloud reconImports 到达', { count: __val && typeof __val === 'object' ? Object.keys(__val).length : 0 });
               const val = snap.val();
               if (val == null) return;
               const remote = (val && typeof val === 'object') ? val : {};
-              if (JSON.stringify(remote) === JSON.stringify(reconImports)) return;
+              if (JSON.stringify(remote) === JSON.stringify(reconImports)) {
+                perfLog('cloud reconImports 处理完成（无变化）', { ms: (performance.now() - __t0).toFixed(0) });
+                return;
+              }
               cloudApplyingRemote = true;
               reconImports = remote;
               cloudApplyingRemote = false;
               syncLastCloudPayloadCache();
+              perfLog('cloud reconImports 处理完成', { ms: (performance.now() - __t0).toFixed(0), count: Object.keys(reconImports).length });
               renderAfterCloudUpdate();
             });
           }
 
           if (CLOUD_WATCHED_KEYS.includes('priceData')) {
             db.ref(FIREBASE_PATHS.priceData).on('value', snap => {
-              handleCloudFirstSnapshot();
+              handleCloudFirstSnapshot('priceData');
+              const __t0 = performance.now();
               const val = snap.val();
+
+              perfLog('cloud priceData 到达', {
+                hasData: !!val && typeof val === 'object',
+                domestic: val && val.domestic && typeof val.domestic === 'object' ? Object.keys(val.domestic).length : 0,
+                tbi: val && val.tbi && typeof val.tbi === 'object' ? Object.keys(val.tbi).length : 0,
+                inline: val && val.inline && typeof val.inline === 'object' ? Object.keys(val.inline).length : 0,
+                kk: val && val.kk && typeof val.kk === 'object' ? Object.keys(val.kk).length : 0,
+                lm: val && val.lm && typeof val.lm === 'object' ? Object.keys(val.lm).length : 0,
+                fd: val && val.fd && typeof val.fd === 'object' ? Object.keys(val.fd).length : 0
+              });
+
               if (!val || typeof val !== 'object') return;
 
-              // 新增：解码键名
+              const __tDec = performance.now();
               const decoded = decodeFirebaseKeys(val);
+              perfLog('cloud priceData decode 完成', { ms: (performance.now() - __tDec).toFixed(0) });
 
               const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
               const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
@@ -4931,14 +5057,21 @@
               const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
               const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
 
-              if (
+              const __tCmp = performance.now();
+              const __same =
                 JSON.stringify(nextDomestic) === JSON.stringify(PRICE_DATA.domestic) &&
                 JSON.stringify(nextTbi) === JSON.stringify(PRICE_DATA.tbi) &&
                 JSON.stringify(nextInline) === JSON.stringify(INLINE_PRICE_DATA) &&
                 JSON.stringify(nextKk) === JSON.stringify(KK_PRICE_DATA) &&
                 JSON.stringify(nextLm) === JSON.stringify(LM_PRICE_DATA) &&
-                JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA)
-              ) {
+                JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA);
+              perfLog('cloud priceData 比较完成', {
+                ms: (performance.now() - __tCmp).toFixed(0),
+                same: __same
+              });
+
+              if (__same) {
+                perfLog('cloud priceData 处理完成（无变化）', { totalMs: (performance.now() - __t0).toFixed(0) });
                 return;
               }
 
@@ -4969,9 +5102,12 @@
               if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
               if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
               if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+
+              perfLog('cloud priceData 处理完成', { totalMs: (performance.now() - __t0).toFixed(0) });
             });
           }
 
+          perfLog('所有 Firebase 监听器已注册');
           const chooseBtn = document.getElementById('chooseDirBtn');
           if (chooseBtn) chooseBtn.style.display = 'none';
           const statusEl = document.getElementById('storageStatus');
@@ -7822,6 +7958,8 @@
       /* ---------------- 初始化 ---------------- */
 
       function initAppContent() {
+        if (!__PERF_AUTH_T0) __PERF_AUTH_T0 = performance.now();
+        perfLog('initAppContent 开始');
         if (typeof renderPriceOpsButtons === 'function') renderPriceOpsButtons();
         if (typeof renderPriceOpOptions === 'function') renderPriceOpOptions();
         if (typeof renderQuoteOpOptions === 'function') renderQuoteOpOptions();
@@ -7849,6 +7987,7 @@
           statusEl.textContent = '已连接云端同步';
           statusEl.className = 'storage-status ok';
         }
+        perfLog('initAppContent 结束（监听器已注册）');
       }
 
       function showLoginGate() {
@@ -7902,6 +8041,35 @@
           showLoginGate();
         }
       }
+
+      // ===== 性能监控包装 =====
+      (function () {
+        const origRender = render;
+        render = function () {
+          const t = performance.now();
+          perfLog('render() 开始');
+          try {
+            return origRender.apply(this, arguments);
+          } finally {
+            perfLog('render() 结束', { ms: (performance.now() - t).toFixed(0) + 'ms' });
+          }
+        };
+
+        const wrap = (name, fn) => function () {
+          const t = performance.now();
+          try { return fn.apply(this, arguments); }
+          finally {
+            const d = performance.now() - t;
+            if (d > 10) perfLog(name + ' 耗时', d.toFixed(0) + 'ms');
+          }
+        };
+
+        if (typeof renderStock === 'function') renderStock = wrap('renderStock', renderStock);
+        if (typeof renderSchedule === 'function') renderSchedule = wrap('renderSchedule', renderSchedule);
+        if (typeof renderRecon === 'function') renderRecon = wrap('renderRecon', renderRecon);
+        if (typeof renderCompanySidebar === 'function') renderCompanySidebar = wrap('renderCompanySidebar', renderCompanySidebar);
+        if (typeof syncReconFromSchedule === 'function') syncReconFromSchedule = wrap('syncReconFromSchedule', syncReconFromSchedule);
+      })();
 
       init();
     })();
