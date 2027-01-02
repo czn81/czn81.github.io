@@ -8281,9 +8281,6 @@
       }
 
       async function init() {
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.register('/sw.js').catch(console.error);
-        }
         if (isScheduleShareView || isPriceShareView) {
           initAppContent();
           return;
