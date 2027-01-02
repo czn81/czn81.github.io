@@ -555,23 +555,30 @@
     .kk-extra-btns .inline-mount-btn { font-size: 0.7rem; padding: 4px 2px; }
     .kk-extra-btns .inline-mount-btn:disabled { opacity: .45; cursor: not-allowed; }
 
-    /* 直线电机第一行：型号 / 行程 / 折扣 */
+    /* 直线电机：第一行 型号 / 行程 / 折扣 */
     .lm-price-top-row { gap: 4px; align-items: center; }
     .lm-price-top-row #lmPriceModelSelect { flex: 1.25 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
     .lm-price-top-row #lmPriceStrokeInput { flex: 1.0 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
     .lm-price-top-row #lmPriceOpSelect { flex: 0.85 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
 
-    /* 第二行：驱动器 品牌 / 接口 / 型号 */
+    /* 直线电机：第二行 驱动器 品牌 / 接口 / 型号 */
     .lm-drive-row { gap: 4px; align-items: center; }
     .lm-drive-row select { flex: 1 1 0; min-width: 0; padding: 5px 3px; font-size: 0.72rem; }
 
-    /* 下部：左侧 线长 / 动子数量，右侧牌价框占两行 */
+    /* 直线电机：底部 左线长/动子数量，右牌价框占两行 */
     .lm-price-body { display: flex; gap: 6px; margin-top: 8px; align-items: stretch; }
     .lm-price-left { flex: 0 0 86px; display: flex; flex-direction: column; gap: 6px; }
     .lm-price-left input {
-      width: 100%; min-width: 0; padding: 5px 4px; font-size: 0.74rem;
-      border: 1px solid #d1d5db; border-radius: 6px; outline: none;
-      text-align: center; background: #fff; color: #1f2937;
+      width: 100%;
+      min-width: 0;
+      padding: 5px 4px;
+      font-size: 0.74rem;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      outline: none;
+      text-align: center;
+      background: #fff;
+      color: #1f2937;
       box-sizing: border-box;
     }
     .lm-price-left input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.15); }
@@ -1073,18 +1080,38 @@
           <button id="lmPriceBrandThk" class="small-btn" type="button">THK</button>
         </div>
 
+        <!-- 第一行：型号 / 行程 / 折扣 -->
         <div class="price-filter-row lm-price-top-row">
           <select id="lmPriceModelSelect" class="price-select">
             <option value="">型号</option>
           </select>
           <input id="lmPriceStrokeInput" type="number" inputmode="numeric" pattern="[0-9]*" min="60" max="3660" step="60" placeholder="行程" disabled autocomplete="off">
-          <input id="lmPriceMoverInput" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="5" step="1" value="1" placeholder="动子" title="动子数量" disabled autocomplete="off">
           <select id="lmPriceOpSelect" class="price-select">
             <option value="">折扣</option>
           </select>
         </div>
 
-        <div id="lmPriceResult" class="price-result empty">请选择型号并输入行程</div>
+        <!-- 第二行：驱动器 品牌 / 接口 / 型号 -->
+        <div class="price-filter-row lm-drive-row">
+          <select id="lmDriveBrandSelect" class="price-select">
+            <option value="">品牌</option>
+          </select>
+          <select id="lmDriveIfaceSelect" class="price-select" disabled>
+            <option value="">接口</option>
+          </select>
+          <select id="lmDriveModelSelect" class="price-select" disabled>
+            <option value="">驱动器型号</option>
+          </select>
+        </div>
+
+        <!-- 底部：左侧线长/动子数量，右侧牌价框占两行 -->
+        <div class="lm-price-body">
+          <div class="lm-price-left">
+            <input id="lmCableLengthInput" type="number" min="0" step="any" placeholder="线长" autocomplete="off">
+            <input id="lmPriceMoverInput" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="5" step="1" value="1" placeholder="动子数量" title="动子数量" autocomplete="off">
+          </div>
+          <div id="lmPriceResult" class="price-result empty">请选择型号并输入行程</div>
+        </div>
       </div>
 
       <!-- 动定子牌价查询 -->
@@ -3187,13 +3214,9 @@
       }
 
       function syncLmMoverState() {
-        const enabled = !!lmSelectedOp;
         if (lmPriceMoverInput) {
-          lmPriceMoverInput.disabled = !enabled;
-          if (!enabled) lmPriceMoverInput.value = '1';
-        }
-        if (lmPriceMoverAddBtn) {
-          lmPriceMoverAddBtn.disabled = !enabled;
+          lmPriceMoverInput.disabled = false;
+          if (!lmPriceMoverInput.value) lmPriceMoverInput.value = '1';
         }
       }
 
@@ -3375,7 +3398,7 @@
         }
 
         let basePrice;
-        if (data.step[modelIdx] != null) {
+        if (data.step && data.step[modelIdx] != null) {
           basePrice = data.base[modelIdx] + idx * data.step[modelIdx];
         } else {
           const arr = data.arrays && data.arrays[modelIdx];
@@ -3397,55 +3420,49 @@
           }
         }
 
-        // 先算折扣后的价格
         let display = Math.ceil(v);
-
         const moverQty = getLmMoverQty();
-        const hasDiscount = !!lmSelectedOp;
         const extras = [];
 
-        // 动子额外费用（原逻辑，只在有折扣/动子>1 时加）
-        const extraStep = getLmMoverExtra(modelName);
-        if (hasDiscount && moverQty > 1 && extraStep > 0) {
-          const extraTotal = (moverQty - 1) * extraStep;
-          display += extraTotal;
-          extras.push(`+其他物料费${formatNumber(extraTotal)}`);
-        }
+        // 只有在选了折扣后，才加动子额外费用、线缆和驱动器
+        if (lmSelectedOp) {
+          const extraStep = getLmMoverExtra(modelName);
+          if (moverQty > 1 && extraStep > 0) {
+            const extraTotal = (moverQty - 1) * extraStep;
+            display += extraTotal;
+            extras.push(`+其他物料费${formatNumber(extraTotal)}`);
+          }
 
-        // 线缆费用：只有选了折扣后才加上 线长 * 70 * 动子数量
-        if (hasDiscount && lmCableLengthInput) {
-          const cableRaw = lmCableLengthInput.value.trim();
-          if (cableRaw !== '') {
-            const cableLen = Number(cableRaw);
-            if (isFinite(cableLen) && cableLen >= 0) {
-              const cableCost = Math.ceil(cableLen * 70 * moverQty);
-              if (cableCost > 0) {
+          if (lmCableLengthInput) {
+            const cableRaw = lmCableLengthInput.value.trim();
+            if (cableRaw !== '') {
+              const cableLen = Number(cableRaw);
+              if (isFinite(cableLen) && cableLen >= 0 && cableLen > 0) {
+                const cableCost = Math.ceil(cableLen * 70 * moverQty);
                 display += cableCost;
                 extras.push(`+线${formatNumber(cableCost)}`);
               }
             }
           }
-        }
 
-        // 驱动器费用：只有选了折扣后才加上 驱动器单价 * 动子数量
-        if (hasDiscount && lmDriveBrandSelect && lmDriveIfaceSelect && lmDriveModelSelect) {
-          const brand = lmDriveBrandSelect.value;
-          const iface = lmDriveIfaceSelect.value;
-          const driveModel = lmDriveModelSelect.value;
-          if (brand && iface && driveModel) {
-            const drivePrice = DRIVE_PRICE_DATA[brand]?.[iface]?.[driveModel];
-            if (drivePrice != null && isFinite(drivePrice)) {
-              const driveCost = drivePrice * moverQty;
-              display += driveCost;
-              extras.push(`+驱动${formatNumber(driveCost)}`);
+          if (lmDriveBrandSelect && lmDriveIfaceSelect && lmDriveModelSelect) {
+            const brand = lmDriveBrandSelect.value;
+            const iface = lmDriveIfaceSelect.value;
+            const driveModel = lmDriveModelSelect.value;
+            if (brand && iface && driveModel) {
+              const drivePrice = DRIVE_PRICE_DATA[brand] && DRIVE_PRICE_DATA[brand][iface]
+                ? DRIVE_PRICE_DATA[brand][iface][driveModel]
+                : null;
+              if (drivePrice != null && isFinite(drivePrice)) {
+                const driveCost = drivePrice * moverQty;
+                display += driveCost;
+                extras.push(`+驱动${formatNumber(driveCost)}`);
+              }
             }
           }
         }
 
-        const infoParts = [`${modelName}-${strokeNum}`];
-        if (opDesc) infoParts.push(opDesc.trim());
-        if (extras.length) infoParts.push(extras.join(' '));
-        const info = infoParts.join(' ');
+        const info = `${modelName}-${strokeNum}${opDesc}${extras.length ? ' ' + extras.join(' ') : ''}`;
         renderLmPriceValue(display, info);
       }
 
@@ -5035,6 +5052,16 @@
       let peUpdateFns = [];
       let priceAddHandler = null;
 
+      function refreshPriceQueryUI() {
+        if (typeof renderPriceBrandUI === 'function') renderPriceBrandUI();
+        if (typeof renderInlinePriceModelOptions === 'function') renderInlinePriceModelOptions();
+        if (typeof renderKkPriceModelOptions === 'function') renderKkPriceModelOptions();
+        if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+        if (typeof renderLmDriveBrandOptions === 'function') renderLmDriveBrandOptions(true);
+        if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
+        if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+      }
+
       function savePriceDataToCloud(silent) {
         if (isScheduleShareView || isPriceShareView) return;
         if (typeof firebase === 'undefined' || !firebase.apps.length) {
@@ -5047,9 +5074,11 @@
           inline: INLINE_PRICE_DATA || {},
           kk: KK_PRICE_DATA || {},
           lm: LM_PRICE_DATA || {},
-          fd: FD_PRICE_DATA || {}
+          fd: FD_PRICE_DATA || {},
+          drive: (typeof DRIVE_PRICE_DATA !== 'undefined' && DRIVE_PRICE_DATA) ? DRIVE_PRICE_DATA : {}
         });
         const safePayload = encodeFirebaseKeys(payload);
+        refreshPriceQueryUI();
         firebase.database().ref(FIREBASE_PATHS.priceData).set(safePayload).then(() => {
           if (!silent) alert('牌价已同步到云端');
         }).catch(err => {
@@ -5691,6 +5720,7 @@
           (INLINE_PRICE_DATA && Object.keys(INLINE_PRICE_DATA).length > 0) ||
           (KK_PRICE_DATA && Object.keys(KK_PRICE_DATA).length > 0) ||
           (FD_PRICE_DATA && Object.keys(FD_PRICE_DATA).length > 0) ||
+          (typeof DRIVE_PRICE_DATA !== 'undefined' && DRIVE_PRICE_DATA && Object.keys(DRIVE_PRICE_DATA).length > 0) ||
           (LM_PRICE_DATA && (
             (LM_PRICE_DATA.domestic && Array.isArray(LM_PRICE_DATA.domestic.models) && LM_PRICE_DATA.domestic.models.length > 0) ||
             (LM_PRICE_DATA.hiwin && Array.isArray(LM_PRICE_DATA.hiwin.models) && LM_PRICE_DATA.hiwin.models.length > 0) ||
@@ -5708,13 +5738,14 @@
           inline: (typeof INLINE_PRICE_DATA !== 'undefined' && INLINE_PRICE_DATA) ? INLINE_PRICE_DATA : {},
           kk: (typeof KK_PRICE_DATA !== 'undefined' && KK_PRICE_DATA) ? KK_PRICE_DATA : {},
           lm: (typeof LM_PRICE_DATA !== 'undefined' && LM_PRICE_DATA) ? LM_PRICE_DATA : {},
-          fd: (typeof FD_PRICE_DATA !== 'undefined' && FD_PRICE_DATA) ? FD_PRICE_DATA : {}
+          fd: (typeof FD_PRICE_DATA !== 'undefined' && FD_PRICE_DATA) ? FD_PRICE_DATA : {},
+          drive: (typeof DRIVE_PRICE_DATA !== 'undefined' && DRIVE_PRICE_DATA) ? DRIVE_PRICE_DATA : {}
         });
 
         console.log('准备上传 priceData 节点：', Object.keys(payload));
         const safePayload = encodeFirebaseKeys(payload);
 
-        getFbDb().ref('priceData').set(safePayload).then(() => {
+        firebase.database().ref('priceData').set(safePayload).then(() => {
           console.log('priceData 上传成功');
           alert('牌价已成功上传到云端！');
         }).catch(err => {
@@ -5777,7 +5808,7 @@
       async function loadPriceDataViaRest() {
         perfLog('REST 加载牌价开始');
         const t0 = performance.now();
-        const modules = ['domestic', 'tbi', 'inline', 'kk', 'lm', 'fd'];
+        const modules = ['domestic', 'tbi', 'inline', 'kk', 'lm', 'fd', 'drive'];
 
         try {
           const results = await Promise.all(modules.map(async key => {
@@ -5791,34 +5822,57 @@
           results.forEach(([k, v]) => { raw[k] = v; });
           const decoded = decodeFirebaseKeys(raw);
 
-          applyDecodedPriceData(decoded);
+          const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
+          const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
+          const nextInline = (decoded.inline && typeof decoded.inline === 'object') ? decoded.inline : {};
+          const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
+          const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
+          const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
+          const hasCloudDrive = decoded.drive && typeof decoded.drive === 'object' && Object.keys(decoded.drive).length > 0;
+          const nextDrive = hasCloudDrive ? decoded.drive : DRIVE_PRICE_DATA;
+
+          PRICE_DATA.domestic = nextDomestic;
+          PRICE_DATA.tbi = nextTbi;
+
+          Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
+          Object.assign(INLINE_PRICE_DATA, nextInline);
+
+          Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
+          Object.assign(KK_PRICE_DATA, nextKk);
+
+          Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
+          Object.assign(LM_PRICE_DATA, nextLm);
+
+          Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
+          Object.assign(FD_PRICE_DATA, nextFd);
+
+          Object.keys(DRIVE_PRICE_DATA).forEach(k => delete DRIVE_PRICE_DATA[k]);
+          Object.assign(DRIVE_PRICE_DATA, nextDrive);
+
           cloudSyncReady = true;
           perfLog('REST 加载牌价完成', { ms: (performance.now() - t0).toFixed(0) });
 
-          rerenderAfterPriceChange();
+          renderPriceBrandUI();
+          renderInlinePriceModelOptions();
+          renderKkPriceModelOptions();
+          if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+          if (typeof renderLmDriveBrandOptions === 'function') renderLmDriveBrandOptions(true);
+          if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
+          if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+          render();
         } catch (err) {
           console.error('REST 加载牌价失败:', err);
           perfLog('REST 加载牌价失败', String(err));
-          cloudSyncReady = true;
-          rerenderAfterPriceChange();
-        }
 
-        // 实时监听牌价后续变更
-        if (typeof firebase !== 'undefined') {
-          try {
-            if (!firebase.apps.length) {
-              firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
-            }
-            firebase.database().ref(FIREBASE_PATHS.priceData).on('value', snap => {
-              const val = snap.val();
-              if (!val || typeof val !== 'object') return;
-              const decoded = decodeFirebaseKeys(val);
-              const changed = applyDecodedPriceData(decoded);
-              if (changed) rerenderAfterPriceChange();
-            });
-          } catch (e) {
-            console.error('牌价实时监听初始化失败:', e);
-          }
+          cloudSyncReady = true;
+          renderPriceBrandUI();
+          renderInlinePriceModelOptions();
+          renderKkPriceModelOptions();
+          if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+          if (typeof renderLmDriveBrandOptions === 'function') renderLmDriveBrandOptions(true);
+          if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
+          if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+          render();
         }
       }
 
@@ -6222,7 +6276,8 @@
                 inline: val && val.inline && typeof val.inline === 'object' ? Object.keys(val.inline).length : 0,
                 kk: val && val.kk && typeof val.kk === 'object' ? Object.keys(val.kk).length : 0,
                 lm: val && val.lm && typeof val.lm === 'object' ? Object.keys(val.lm).length : 0,
-                fd: val && val.fd && typeof val.fd === 'object' ? Object.keys(val.fd).length : 0
+                fd: val && val.fd && typeof val.fd === 'object' ? Object.keys(val.fd).length : 0,
+                drive: val && val.drive && typeof val.drive === 'object' ? Object.keys(val.drive).length : 0
               });
 
               if (!val || typeof val !== 'object') return;
@@ -6237,6 +6292,8 @@
               const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
               const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
               const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
+              const hasCloudDrive = decoded.drive && typeof decoded.drive === 'object' && Object.keys(decoded.drive).length > 0;
+              const nextDrive = hasCloudDrive ? decoded.drive : DRIVE_PRICE_DATA;
 
               const __tCmp = performance.now();
               const __same =
@@ -6245,7 +6302,8 @@
                 JSON.stringify(nextInline) === JSON.stringify(INLINE_PRICE_DATA) &&
                 JSON.stringify(nextKk) === JSON.stringify(KK_PRICE_DATA) &&
                 JSON.stringify(nextLm) === JSON.stringify(LM_PRICE_DATA) &&
-                JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA);
+                JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA) &&
+                JSON.stringify(nextDrive) === JSON.stringify(DRIVE_PRICE_DATA);
               perfLog('cloud priceData 比较完成', {
                 ms: (performance.now() - __tCmp).toFixed(0),
                 same: __same
@@ -6272,6 +6330,9 @@
 
                 Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
                 Object.assign(FD_PRICE_DATA, nextFd);
+
+                Object.keys(DRIVE_PRICE_DATA).forEach(k => delete DRIVE_PRICE_DATA[k]);
+                Object.assign(DRIVE_PRICE_DATA, nextDrive);
               } catch (e) {
                 console.error('同步牌价失败:', e);
               }
@@ -6281,6 +6342,7 @@
               renderInlinePriceModelOptions();
               renderKkPriceModelOptions();
               if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+              if (typeof renderLmDriveBrandOptions === 'function') renderLmDriveBrandOptions(true);
               if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
               if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
 
