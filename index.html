@@ -93,6 +93,70 @@
     .company-add-row .company-input { flex: 1; min-width: 0; padding: 7px 8px; font-size: 0.85rem; border: 1px solid #d1d5db; border-radius: 6px; outline: none; }
     .company-add-row .company-input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.15); }
     #companyList { overflow-y: auto; max-height: 55vh; }
+    .company-search-row { margin-bottom: 10px; }
+    .company-search-row .company-input {
+      width: 100%;
+      padding: 8px 10px;
+      font-size: 0.88rem;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      outline: none;
+      box-sizing: border-box;
+    }
+    .company-search-row .company-input:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37,99,235,.15);
+    }
+    #companyList.company-columns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      overflow: hidden;
+      flex: 1;
+      min-height: 0;
+      max-height: none;
+    }
+    .company-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 8px;
+      background: #f9fafb;
+      max-height: 55vh;
+    }
+    .company-col-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      padding: 4px 6px 8px;
+      border-bottom: 1px solid #e5e7eb;
+      margin-bottom: 6px;
+      flex-shrink: 0;
+    }
+    .company-col-title.cash { color: #b45309; }
+    .company-col-title.monthly { color: #1d4ed8; }
+    .company-col-body {
+      overflow-y: auto;
+      flex: 1;
+      min-height: 0;
+      padding-right: 4px;
+    }
+    .company-empty {
+      color: #9ca3af;
+      text-align: center;
+      padding: 16px 8px;
+      font-size: 0.82rem;
+      margin: 0;
+    }
+    .company-col .company-row { padding: 6px 2px; gap: 4px; }
+    .company-col .company-row .company-input { flex: 1 1 80px; padding: 6px; font-size: 0.8rem; }
+    .company-col .company-row .company-settlement-select { flex: 0 0 54px; width: 54px; font-size: 0.74rem; }
+
+    @media (max-width: 640px) {
+      #companyList.company-columns { grid-template-columns: 1fr; }
+      .company-col { max-height: 28vh; }
+    }
 
     /* ================= 2. 三栏布局 ================= */
     .layout { display: flex; gap: 16px; max-width: 1760px; margin: 24px auto; padding: 0 16px; align-items: flex-start; }
@@ -1309,7 +1373,7 @@
 
   <!-- 公司管理弹窗 -->
   <div id="companyModal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-content" style="max-width:520px;">
+    <div class="modal-content" style="max-width:860px;">
       <div class="modal-header">
         <h3>管理公司</h3>
         <button id="closeCompanyModalBtn" class="close-btn" type="button">×</button>
@@ -1318,7 +1382,19 @@
         <input type="text" id="newCompanyInput" class="company-input" placeholder="输入新公司名称">
         <button id="addCompanyBtn" class="small-btn primary-btn" type="button">添加</button>
       </div>
-      <div id="companyList" style="overflow:auto; flex:1;"></div>
+      <div class="company-search-row">
+        <input type="text" id="companySearchInput" class="company-input" placeholder="搜索公司全称或简称" autocomplete="off">
+      </div>
+      <div id="companyList" class="company-columns">
+        <div class="company-col">
+          <div class="company-col-title cash">现金</div>
+          <div id="companyCashList" class="company-col-body"></div>
+        </div>
+        <div class="company-col">
+          <div class="company-col-title monthly">月结</div>
+          <div id="companyMonthlyList" class="company-col-body"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -6753,15 +6829,27 @@
       let __companiesSidebarSig = '';
 
       function renderCompanySidebar() {
-        const sig = companies.map(c =>
-          [c.id, c.name || '', c.shortName || '', c.settlementType || ''].join('|')
-        ).join('\n');
+        const cashContainer = document.getElementById('companyCashList');
+        const monthlyContainer = document.getElementById('companyMonthlyList');
+        const searchEl = document.getElementById('companySearchInput');
+        if (!cashContainer || !monthlyContainer) return;
 
-        if (sig === __companiesSidebarSig) return;
-        __companiesSidebarSig = sig;
+        const kw = searchEl ? searchEl.value.trim().toLowerCase() : '';
+        const cashList = [];
+        const monthlyList = [];
 
-        companyList.innerHTML = '';
-        companies.forEach((c, idx) => {
+        companies.forEach(c => {
+          if (kw) {
+            const full = (c.name || '').toLowerCase();
+            const short = (c.shortName || '').toLowerCase();
+            const label = getCompanyLabel(c).toLowerCase();
+            if (!full.includes(kw) && !short.includes(kw) && !label.includes(kw)) return;
+          }
+          if (c.settlementType === 'cash') cashList.push(c);
+          else monthlyList.push(c);
+        });
+
+        const buildRow = (c) => {
           const row = document.createElement('div');
           row.className = 'company-row';
 
@@ -6798,7 +6886,8 @@
           delBtn.textContent = '删除';
           delBtn.addEventListener('click', () => {
             if (confirm(`确定删除公司「${c.name}」吗？`)) {
-              companies.splice(idx, 1);
+              const i = companies.indexOf(c);
+              if (i >= 0) companies.splice(i, 1);
               if (currentCompanyId === c.id) currentCompanyId = null;
               saveAll();
               render();
@@ -6819,19 +6908,37 @@
           row.appendChild(nameInput);
           row.appendChild(shortInput);
           row.appendChild(delBtn);
-          if (typeof settlementSelect !== 'undefined' && settlementSelect) {
-            row.appendChild(settlementSelect);
-          }
+          row.appendChild(settlementSelect);
+
           if (!!isScheduleShareView) {
             nameInput.disabled = true;
             shortInput.disabled = true;
             delBtn.disabled = true;
-            if (typeof settlementSelect !== 'undefined' && settlementSelect) {
-              settlementSelect.disabled = true;
-            }
+            settlementSelect.disabled = true;
           }
-          companyList.appendChild(row);
-        });
+          return row;
+        };
+
+        cashContainer.innerHTML = '';
+        monthlyContainer.innerHTML = '';
+
+        if (!cashList.length) {
+          const p = document.createElement('p');
+          p.className = 'company-empty';
+          p.textContent = kw ? '无匹配现金公司' : '暂无现金公司';
+          cashContainer.appendChild(p);
+        } else {
+          cashList.forEach(c => cashContainer.appendChild(buildRow(c)));
+        }
+
+        if (!monthlyList.length) {
+          const p = document.createElement('p');
+          p.className = 'company-empty';
+          p.textContent = kw ? '无匹配月结公司' : '暂无月结公司';
+          monthlyContainer.appendChild(p);
+        } else {
+          monthlyList.forEach(c => monthlyContainer.appendChild(buildRow(c)));
+        }
       }
 
       /* ---------------- 库存登记 ---------------- */
@@ -9036,12 +9143,19 @@
 
       manageCompaniesBtn.addEventListener('click', () => {
         companyModal.classList.remove('hidden');
+        renderCompanySidebar();
       });
 
       closeCompanyModalBtn.addEventListener('click', () => {
         companyModal.classList.add('hidden');
       });
 
+      const companySearchInput = document.getElementById('companySearchInput');
+      if (companySearchInput) {
+        companySearchInput.addEventListener('input', () => {
+          renderCompanySidebar();
+        });
+      }
       addCompanyBtn.addEventListener('click', () => {
         const name = newCompanyInput.value.trim();
         if (!name) return;
