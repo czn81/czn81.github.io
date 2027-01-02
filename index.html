@@ -5830,8 +5830,10 @@
           const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
           const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
           const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
-          const hasCloudDrive = decoded.drive && typeof decoded.drive === 'object' && Object.keys(decoded.drive).length > 0;
-          const nextDrive = hasCloudDrive ? decoded.drive : DRIVE_PRICE_DATA;
+
+          // 云端 drive：只有非空对象才覆盖本地，避免把本地驱动器数据清空
+          const hasCloudDrive = decoded.drive && typeof decoded.drive === 'object' && !Array.isArray(decoded.drive) && Object.keys(decoded.drive).length > 0;
+          const cloudDriveCopy = hasCloudDrive ? JSON.parse(JSON.stringify(decoded.drive)) : null;
 
           PRICE_DATA.domestic = nextDomestic;
           PRICE_DATA.tbi = nextTbi;
@@ -5848,8 +5850,10 @@
           Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
           Object.assign(FD_PRICE_DATA, nextFd);
 
-          Object.keys(DRIVE_PRICE_DATA).forEach(k => delete DRIVE_PRICE_DATA[k]);
-          Object.assign(DRIVE_PRICE_DATA, nextDrive);
+          if (cloudDriveCopy && typeof DRIVE_PRICE_DATA !== 'undefined') {
+            Object.keys(DRIVE_PRICE_DATA).forEach(k => delete DRIVE_PRICE_DATA[k]);
+            Object.assign(DRIVE_PRICE_DATA, cloudDriveCopy);
+          }
 
           cloudSyncReady = true;
           perfLog('REST 加载牌价完成', { ms: (performance.now() - t0).toFixed(0) });
@@ -6294,8 +6298,10 @@
               const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
               const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
               const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
-              const hasCloudDrive = decoded.drive && typeof decoded.drive === 'object' && Object.keys(decoded.drive).length > 0;
-              const nextDrive = hasCloudDrive ? decoded.drive : DRIVE_PRICE_DATA;
+
+              // 云端 drive：只有非空对象才覆盖本地，避免把本地驱动器数据清空
+              const hasCloudDrive = decoded.drive && typeof decoded.drive === 'object' && !Array.isArray(decoded.drive) && Object.keys(decoded.drive).length > 0;
+              const cloudDriveCopy = hasCloudDrive ? JSON.parse(JSON.stringify(decoded.drive)) : null;
 
               const __tCmp = performance.now();
               const __same =
@@ -6305,7 +6311,7 @@
                 JSON.stringify(nextKk) === JSON.stringify(KK_PRICE_DATA) &&
                 JSON.stringify(nextLm) === JSON.stringify(LM_PRICE_DATA) &&
                 JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA) &&
-                JSON.stringify(nextDrive) === JSON.stringify(DRIVE_PRICE_DATA);
+                (!cloudDriveCopy || JSON.stringify(cloudDriveCopy) === JSON.stringify(DRIVE_PRICE_DATA));
               perfLog('cloud priceData 比较完成', {
                 ms: (performance.now() - __tCmp).toFixed(0),
                 same: __same
@@ -6333,12 +6339,15 @@
                 Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
                 Object.assign(FD_PRICE_DATA, nextFd);
 
-                Object.keys(DRIVE_PRICE_DATA).forEach(k => delete DRIVE_PRICE_DATA[k]);
-                Object.assign(DRIVE_PRICE_DATA, nextDrive);
+                if (cloudDriveCopy && typeof DRIVE_PRICE_DATA !== 'undefined') {
+                  Object.keys(DRIVE_PRICE_DATA).forEach(k => delete DRIVE_PRICE_DATA[k]);
+                  Object.assign(DRIVE_PRICE_DATA, cloudDriveCopy);
+                }
               } catch (e) {
                 console.error('同步牌价失败:', e);
               }
               cloudApplyingRemote = false;
+              syncLastCloudPayloadCache();
 
               renderPriceBrandUI();
               renderInlinePriceModelOptions();
