@@ -92,6 +92,14 @@
     .company-add-row { display: flex; gap: 8px; margin-bottom: 10px; }
     .company-add-row .company-input { flex: 1; min-width: 0; padding: 7px 8px; font-size: 0.85rem; border: 1px solid #d1d5db; border-radius: 6px; outline: none; }
     .company-add-row .company-input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.15); }
+    .company-add-row .company-settlement-select {
+      flex: 0 0 72px;
+      width: 72px;
+      padding: 7px 4px;
+      text-align: center;
+      background: #fff;
+      cursor: pointer;
+    }
     #companyList { overflow-y: auto; max-height: 55vh; }
     .company-search-row { margin-bottom: 10px; }
     .company-search-row .company-input {
@@ -1380,6 +1388,10 @@
       </div>
       <div class="company-add-row">
         <input type="text" id="newCompanyInput" class="company-input" placeholder="输入新公司名称">
+        <select id="newCompanySettlementSelect" class="company-input company-settlement-select" title="结算方式">
+          <option value="monthly">月结</option>
+          <option value="cash">现金</option>
+        </select>
         <button id="addCompanyBtn" class="small-btn primary-btn" type="button">添加</button>
       </div>
       <div class="company-search-row">
@@ -9158,12 +9170,22 @@
       }
       addCompanyBtn.addEventListener('click', () => {
         const name = newCompanyInput.value.trim();
-        if (!name) return;
+        if (!name) {
+          alert('请输入公司名称');
+          return;
+        }
         if (companies.some(c => c.name === name)) {
           alert('公司已存在');
           return;
         }
-        companies.push({ id: genId(), name, shortName: '', settlementType: 'monthly' });
+        const settlementEl = document.getElementById('newCompanySettlementSelect');
+        const settlementType = settlementEl && settlementEl.value === 'cash' ? 'cash' : 'monthly';
+        companies.push({
+          id: genId(),
+          name,
+          shortName: '',
+          settlementType
+        });
         newCompanyInput.value = '';
         saveAll();
         render();
