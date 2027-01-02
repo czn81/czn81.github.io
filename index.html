@@ -3057,19 +3057,6 @@
         hiwin: {models: [],base: [],step: []},
         thk: {models: [],base: [],step: [],arrays: {}}
       };
-      /* ---------------- 动子额外加价（每多 1 个动子加多少） ---------------- */
-      const LM_MOVER_EXTRA = {
-        'FHL86-40T1': 808,
-        'FHL86-40T2': 808,
-        'FHL110-50T1': 808,
-        'FHL110-50T2': 808,
-        'FHL140-75T1': 908,
-        'FHL140-75T2': 908,
-        'FHL170-100T1': 1328,
-        'FHL170-100T2': 1328,
-        'FHL210-125T1': 1428,
-        'FHL210-125T2': 1428
-      };
       /* ---------------- 驱动器牌价数据 ---------------- */
       const DRIVE_PRICE_DATA = {
         '高创': {
@@ -3182,6 +3169,20 @@
             'MDDLT55SF（通用）': 2363, 'MFDLTA3SF': 4325
           }
         }
+      };
+
+      /* ---------------- 动子额外加价（每多 1 个动子加多少） ---------------- */
+      const LM_MOVER_EXTRA = {
+        'FHL86-40T1': 808,
+        'FHL86-40T2': 808,
+        'FHL110-50T1': 808,
+        'FHL110-50T2': 808,
+        'FHL140-75T1': 908,
+        'FHL140-75T2': 908,
+        'FHL170-100T1': 1328,
+        'FHL170-100T2': 1328,
+        'FHL210-125T1': 1428,
+        'FHL210-125T2': 1428
       };
 
       const lmPriceBrandDomestic = document.getElementById('lmPriceBrandDomestic');
