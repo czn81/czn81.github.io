@@ -1263,17 +1263,42 @@
     })();
   </script>
   <script>
-    if (!window.__IS_PRICE_SHARE__) {
-      document.write('<script src="https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-app-compat.js"><\/script>');
-      document.write('<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-database-compat.js"><\/script>');
-    }
+    (function () {
+      var urls = [];
+      if (!window.__IS_PRICE_SHARE__) {
+        urls.push('https://cdn.jsdelivr.net/npm/mathjs@12.4.0/lib/browser/math.js');
+        urls.push('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
+      }
+      urls.push('https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-app-compat.js');
+      urls.push('https://cdn.jsdelivr.net/npm/firebase@10.12.0/firebase-database-compat.js');
+
+      window.__SCRIPTS_READY__ = new Promise(function (resolve) {
+        var done = 0;
+        var total = urls.length;
+        urls.forEach(function (src) {
+          var s = document.createElement('script');
+          s.src = src;
+          s.async = false;
+          s.onload = s.onerror = function () {
+            done++;
+            if (done === total) resolve();
+          };
+          document.head.appendChild(s);
+        });
+      });
+    })();
   </script>
   <script>
     (function () {
       const __PERF_START = performance.now();
       let __PERF_AUTH_T0 = null;
+      let fbDbInstance = null;
+      function getFbDb() {
+        if (fbDbInstance) return fbDbInstance;
+        if (typeof firebase === 'undefined' || !firebase.apps.length) return null;
+        fbDbInstance = firebase.database();
+        return fbDbInstance;
+      }
       function perfLog(label, data) {
         const now = performance.now();
         const total = (now - __PERF_START).toFixed(0);
@@ -1562,12 +1587,18 @@
       function evaluateExpression(expr) {
         const text = String(expr || '').trim();
         if (!text) throw new Error('表达式为空');
+
         let result;
         if (window.math && typeof window.math.evaluate === 'function') {
           result = window.math.evaluate(text);
         } else {
+          // 兜底：只允许数字、空格和四则运算符 + 括号，防止任意 JS 执行
+          if (!/^[0-9+\-*/().\s]+$/.test(text)) {
+            throw new Error('表达式仅支持数字和加减乘除');
+          }
           result = Function('return (' + text + ')')();
         }
+
         const n = Number(result);
         if (!isFinite(n)) throw new Error('结果无效');
         return n;
@@ -4052,7 +4083,7 @@
         // 先拉取云端最新的 reconImports（此节点已不监听）
         if (cloudSyncReady && typeof firebase !== 'undefined' && firebase.apps.length) {
           try {
-            const snap = await firebase.database().ref(FIREBASE_PATHS.reconImports).once('value');
+            const snap = await getFbDb().ref(FIREBASE_PATHS.reconImports).once('value');
             const val = snap.val();
             if (val && typeof val === 'object') reconImports = val;
           } catch (e) {
@@ -4145,6 +4176,23 @@
 
       /* ---------------- 序列化 / 反序列化 ---------------- */
 
+      function safeStr(v) {
+        return typeof v === 'string' ? v : '';
+      }
+
+      function safeStrOrNull(v) {
+        return typeof v === 'string' ? v : null;
+      }
+
+      function safeNum(v) {
+        const n = Number(v);
+        return isFinite(n) ? n : 0;
+      }
+
+      function safeTimestamp(v) {
+        return typeof v === 'number' ? v : Date.now();
+      }
+
       function cleanItems(arr) {
         if (!Array.isArray(arr)) return [];
         return arr
@@ -4153,7 +4201,7 @@
             id: it.id || genId(),
             expression: it.expression,
             value: ceilInt(it.value),
-            note: typeof it.note === 'string' ? it.note : ''
+            note: safeStr(it.note)
           }));
       }
 
@@ -4163,35 +4211,35 @@
           if (Array.isArray(it.items)) {
             const items = it.items.filter(x => x && typeof x === 'object').map(x => ({
               id: x.id || genId(),
-              model: typeof x.model === 'string' ? x.model : '',
-              qty: isFinite(Number(x.qty)) ? Number(x.qty) : 0,
-              price: isFinite(Number(x.price)) ? Number(x.price) : 0
+              model: safeStr(x.model),
+              qty: safeNum(x.qty),
+              price: safeNum(x.price)
             }));
             return {
               id: it.id || genId(),
-              companyId: typeof it.companyId === 'string' ? it.companyId : null,
-              processNo: typeof it.processNo === 'string' ? it.processNo : '',
-              orderNo: typeof it.orderNo === 'string' ? it.orderNo : '',
-              date: typeof it.date === 'string' ? it.date : '',
+              companyId: safeStrOrNull(it.companyId),
+              processNo: safeStr(it.processNo),
+              orderNo: safeStr(it.orderNo),
+              date: safeStr(it.date),
               items,
-              createdAt: typeof it.createdAt === 'number' ? it.createdAt : Date.now()
+              createdAt: safeTimestamp(it.createdAt)
             };
           }
           const qty = Number(it.qty);
           const price = Number(it.price);
           return {
             id: it.id || genId(),
-            companyId: typeof it.companyId === 'string' ? it.companyId : null,
+            companyId: safeStrOrNull(it.companyId),
             processNo: '',
             orderNo: '',
             date: '',
             items: [{
               id: genId(),
-              model: typeof it.model === 'string' ? it.model : '',
+              model: safeStr(it.model),
               qty: isFinite(qty) ? qty : 0,
               price: isFinite(price) ? price : 0
             }],
-            createdAt: typeof it.createdAt === 'number' ? it.createdAt : Date.now()
+            createdAt: safeTimestamp(it.createdAt)
           };
         });
       }
@@ -4203,19 +4251,18 @@
         arr.filter(it => it && typeof it === 'object').forEach(it => {
           const base = {
             id: it.id || genId(),
-            companyId: typeof it.companyId === 'string' ? it.companyId : null,
-            date: typeof it.date === 'string' ? it.date : '',
+            companyId: safeStrOrNull(it.companyId),
+            date: safeStr(it.date),
             systemNo: typeof it.systemNo === 'string' ? it.systemNo : (typeof it.orderNo === 'string' ? it.orderNo : ''),
-            customerNo: typeof it.customerNo === 'string' ? it.customerNo : '',
-            processNo: typeof it.processNo === 'string' ? it.processNo : '',
-            discount: typeof it.discount === 'string' ? it.discount : '',
-            note: typeof it.note === 'string' ? it.note : '',
+            customerNo: safeStr(it.customerNo),
+            processNo: safeStr(it.processNo),
+            discount: safeStr(it.discount),
+            note: safeStr(it.note),
             completed: !!it.completed,
             invoiced: !!it.invoiced,
-            createdAt: typeof it.createdAt === 'number' ? it.createdAt : Date.now()
+            createdAt: safeTimestamp(it.createdAt)
           };
 
-          // 旧数据：多型号数组 -> 拆成多条，每型号一条
           if (Array.isArray(it.models)) {
             const models = it.models.filter(m => m && typeof m === 'object');
             if (models.length) {
@@ -4223,7 +4270,7 @@
                 result.push({
                   ...base,
                   id: idx === 0 ? base.id : genId(),
-                  model: typeof m.model === 'string' ? m.model : '',
+                  model: safeStr(m.model),
                   modelName: '',
                   customerModel: '',
                   modelCode: '',
@@ -4235,28 +4282,27 @@
             } else {
               result.push({
                 ...base,
-                model: typeof it.model === 'string' ? it.model : '',
-                modelName: typeof it.modelName === 'string' ? it.modelName : '',
-                customerModel: typeof it.customerModel === 'string' ? it.customerModel : '',
-                modelCode: typeof it.modelCode === 'string' ? it.modelCode : '',
-                qty: isFinite(Number(it.qty)) ? Number(it.qty) : 0,
-                price: isFinite(Number(it.price)) ? Number(it.price) : 0,
-                listPrice: isFinite(Number(it.listPrice)) ? Number(it.listPrice) : 0
+                model: safeStr(it.model),
+                modelName: safeStr(it.modelName),
+                customerModel: safeStr(it.customerModel),
+                modelCode: safeStr(it.modelCode),
+                qty: safeNum(it.qty),
+                price: safeNum(it.price),
+                listPrice: safeNum(it.listPrice)
               });
             }
             return;
           }
 
-          // 新数据：一条记录一个型号
           result.push({
             ...base,
-            model: typeof it.model === 'string' ? it.model : '',
-            modelName: typeof it.modelName === 'string' ? it.modelName : '',
-            customerModel: typeof it.customerModel === 'string' ? it.customerModel : '',
-            modelCode: typeof it.modelCode === 'string' ? it.modelCode : '',
-            qty: isFinite(Number(it.qty)) ? Number(it.qty) : 0,
-            price: isFinite(Number(it.price)) ? Number(it.price) : 0,
-            listPrice: isFinite(Number(it.listPrice)) ? Number(it.listPrice) : 0
+            model: safeStr(it.model),
+            modelName: safeStr(it.modelName),
+            customerModel: safeStr(it.customerModel),
+            modelCode: safeStr(it.modelCode),
+            qty: safeNum(it.qty),
+            price: safeNum(it.price),
+            listPrice: safeNum(it.listPrice)
           });
         });
 
@@ -4268,21 +4314,21 @@
         return arr.filter(it => it && typeof it === 'object').map(it => ({
           id: it.id || genId(),
           systemNo: String(it.systemNo || '').trim(),
-          companyId: typeof it.companyId === 'string' ? it.companyId : null,
-          customerNo: typeof it.customerNo === 'string' ? it.customerNo : '',
-          model: typeof it.model === 'string' ? it.model : '',
-          modelName: typeof it.modelName === 'string' ? it.modelName : '',
-          qty: isFinite(Number(it.qty)) ? Number(it.qty) : 0,
-          price: isFinite(Number(it.price)) ? Number(it.price) : 0,
-          listPrice: isFinite(Number(it.listPrice)) ? Number(it.listPrice) : 0,
-          date: typeof it.date === 'string' ? it.date : '',
-          processNo: typeof it.processNo === 'string' ? it.processNo : '',
-          outboundNo: typeof it.outboundNo === 'string' ? it.outboundNo : '',
-          trackingNo: typeof it.trackingNo === 'string' ? it.trackingNo : '',
+          companyId: safeStrOrNull(it.companyId),
+          customerNo: safeStr(it.customerNo),
+          model: safeStr(it.model),
+          modelName: safeStr(it.modelName),
+          qty: safeNum(it.qty),
+          price: safeNum(it.price),
+          listPrice: safeNum(it.listPrice),
+          date: safeStr(it.date),
+          processNo: safeStr(it.processNo),
+          outboundNo: safeStr(it.outboundNo),
+          trackingNo: safeStr(it.trackingNo),
           closed: !!(it.closed || it.reconciled),
-          statementId: typeof it.statementId === 'string' ? it.statementId : '',
-          statementName: typeof it.statementName === 'string' ? it.statementName : '',
-          createdAt: typeof it.createdAt === 'number' ? it.createdAt : Date.now()
+          statementId: safeStr(it.statementId),
+          statementName: safeStr(it.statementName),
+          createdAt: safeTimestamp(it.createdAt)
         }));
       }
 
@@ -4290,9 +4336,9 @@
         if (!Array.isArray(arr)) return [];
         return arr.filter(it => it && typeof it === 'object').map(it => ({
           id: it.id || genId(),
-          companyId: typeof it.companyId === 'string' ? it.companyId : null,
+          companyId: safeStrOrNull(it.companyId),
           name: String(it.name || '').trim(),
-          createdAt: typeof it.createdAt === 'number' ? it.createdAt : Date.now()
+          createdAt: safeTimestamp(it.createdAt)
         })).filter(it => it.name);
       }
 
@@ -4387,7 +4433,7 @@
         clearTimeout(cloudPushTimer);
         cloudPushTimer = setTimeout(() => {
           if (!cloudSyncReady || cloudApplyingRemote) return;
-          const db = firebase.database();
+          const db = getFbDb();
 
           // 完整链接：只同步其他模块；scheduleItems 交给单条/全量函数处理
           db.ref(FIREBASE_PATHS.companies).set(sanitizeForFirebase(companies)).catch(console.error);
@@ -4433,7 +4479,24 @@
         return dedupeScheduleRecords(cleanSchedule(rawList));
       }
 
-      function dedupeScheduleRecords(list) {
+      function getScheduleSignature(it) {
+        return [
+          it.systemNo || '',
+          it.customerNo || '',
+          it.model || '',
+          it.customerModel || '',
+          it.modelCode || '',
+          it.processNo || '',
+          it.date || '',
+          it.qty != null ? String(it.qty) : '',
+          it.price != null ? String(it.price) : '',
+          it.listPrice != null ? String(it.listPrice) : '',
+          it.discount || '',
+          it.note || ''
+        ].join('|');
+      }
+
+      function dedupeScheduleRecords(list, keepEarliest) {
         if (!Array.isArray(list)) return [];
         const byId = new Map();
         list.forEach(it => {
@@ -4444,21 +4507,15 @@
 
         const bySig = new Map();
         byId.forEach(it => {
-          const sig = [
-            it.systemNo || '',
-            it.customerNo || '',
-            it.model || '',
-            it.customerModel || '',
-            it.modelCode || '',
-            it.processNo || '',
-            it.date || '',
-            it.qty != null ? String(it.qty) : '',
-            it.price != null ? String(it.price) : '',
-            it.listPrice != null ? String(it.listPrice) : '',
-            it.discount || '',
-            it.note || ''
-          ].join('|');
-          if (!bySig.has(sig)) bySig.set(sig, it);
+          const sig = getScheduleSignature(it);
+          const prev = bySig.get(sig);
+          if (!prev) {
+            bySig.set(sig, it);
+          } else if (keepEarliest) {
+            const prevTime = prev.createdAt || 0;
+            const curTime = it.createdAt || 0;
+            if (curTime < prevTime) bySig.set(sig, it);
+          }
         });
         return Array.from(bySig.values());
       }
@@ -4468,7 +4525,7 @@
         if (!rec || !rec.id) return;
         if (typeof firebase === 'undefined' || !firebase.apps.length) return;
 
-        firebase.database()
+        getFbDb()
           .ref(FIREBASE_PATHS.scheduleArchive + '/' + rec.id)
           .set(sanitizeForFirebase(rec))
           .catch(err => console.error('归档交期同步失败:', err));
@@ -4478,7 +4535,7 @@
         if (!cloudSyncReady || cloudApplyingRemote) return;
         if (!id || typeof firebase === 'undefined' || !firebase.apps.length) return;
 
-        firebase.database()
+        getFbDb()
           .ref(FIREBASE_PATHS.scheduleArchive + '/' + id)
           .remove()
           .catch(err => console.error('删除归档交期失败:', err));
@@ -4489,10 +4546,14 @@
         if (typeof firebase === 'undefined' || !firebase.apps.length) return;
 
         scheduleArchiveLoading = true;
-        const ref = firebase.database().ref(FIREBASE_PATHS.scheduleArchive);
+        const ref = getFbDb().ref(FIREBASE_PATHS.scheduleArchive);
 
         ref.once('value', snap => {
-          scheduleArchiveItems = normalizeScheduleCloudList(snap.val());
+          const remoteArchive = normalizeScheduleCloudList(snap.val());
+          scheduleArchiveItems = dedupeScheduleRecords([
+            ...remoteArchive,
+            ...scheduleArchiveItems
+          ]);
           scheduleArchiveLoaded = true;
           scheduleArchiveLoading = false;
 
@@ -4507,7 +4568,11 @@
           if (!scheduleArchiveListening) {
             scheduleArchiveListening = true;
             ref.on('value', snap2 => {
-              scheduleArchiveItems = normalizeScheduleCloudList(snap2.val());
+              const remoteArchive2 = normalizeScheduleCloudList(snap2.val());
+              scheduleArchiveItems = dedupeScheduleRecords([
+                ...remoteArchive2,
+                ...scheduleArchiveItems
+              ]);
               scheduleItems = dedupeScheduleRecords([
                 ...scheduleItems.filter(it => !it.completed),
                 ...scheduleArchiveItems
@@ -4532,7 +4597,7 @@
           return;
         }
 
-        firebase.database()
+        getFbDb()
           .ref(FIREBASE_PATHS.scheduleItems + '/' + rec.id)
           .set(sanitizeForFirebase(rec))
           .catch(err => console.error('单条交期同步失败:', err));
@@ -4542,7 +4607,7 @@
         if (!cloudSyncReady || cloudApplyingRemote) return;
         if (!id || typeof firebase === 'undefined' || !firebase.apps.length) return;
 
-        firebase.database()
+        getFbDb()
           .ref(FIREBASE_PATHS.scheduleItems + '/' + id)
           .remove()
           .catch(err => console.error('删除交期云端记录失败:', err));
@@ -4557,7 +4622,7 @@
         if (typeof firebase === 'undefined' || !firebase.apps.length) return;
 
         const __t0 = performance.now();
-        const db = firebase.database();
+        const db = getFbDb();
         const openMap = {};
         const archiveMap = {};
 
@@ -4567,23 +4632,27 @@
           else openMap[it.id] = it;
         });
 
-        db.ref(FIREBASE_PATHS.scheduleItems)
-          .set(sanitizeForFirebase(openMap))
-          .then(() => {
-            perfLog('queuePushAllScheduleToCloud 未完成上传完成', {
-              ms: (performance.now() - __t0).toFixed(0),
-              count: Object.keys(openMap).length
-            });
-          })
-          .catch(err => console.error('未完成交期同步失败:', err));
+        const openCount = Object.keys(openMap).length;
+        if (openCount) {
+          db.ref(FIREBASE_PATHS.scheduleItems)
+            .update(sanitizeForFirebase(openMap))
+            .then(() => {
+              perfLog('queuePushAllScheduleToCloud 未完成增量上传完成', {
+                ms: (performance.now() - __t0).toFixed(0),
+                count: openCount
+              });
+            })
+            .catch(err => console.error('未完成交期同步失败:', err));
+        }
 
-        if (Object.keys(archiveMap).length) {
+        const archiveCount = Object.keys(archiveMap).length;
+        if (archiveCount) {
           db.ref(FIREBASE_PATHS.scheduleArchive)
             .update(sanitizeForFirebase(archiveMap))
             .then(() => {
-              perfLog('queuePushAllScheduleToCloud 归档上传完成', {
+              perfLog('queuePushAllScheduleToCloud 归档增量上传完成', {
                 ms: (performance.now() - __t0).toFixed(0),
-                count: Object.keys(archiveMap).length
+                count: archiveCount
               });
             })
             .catch(err => console.error('归档交期同步失败:', err));
@@ -4692,7 +4761,7 @@
         console.log('准备上传 priceData 节点：', Object.keys(payload));
         const safePayload = encodeFirebaseKeys(payload);
 
-        firebase.database().ref('priceData').set(safePayload).then(() => {
+        getFbDb().ref('priceData').set(safePayload).then(() => {
           console.log('priceData 上传成功');
           alert('牌价已成功上传到云端！');
         }).catch(err => {
@@ -4704,57 +4773,52 @@
       window.pushPriceDataToCloud = pushPriceDataOnly;
 
       function dedupeScheduleBySignature(list) {
-        if (!Array.isArray(list)) return [];
-        const map = new Map();
-        list.forEach(it => {
-          if (!it) return;
-          const sig = [
-            it.systemNo || '',
-            it.customerNo || '',
-            it.model || '',
-            it.customerModel || '',
-            it.modelCode || '',
-            it.processNo || '',
-            it.date || '',
-            it.qty != null ? String(it.qty) : '',
-            it.price != null ? String(it.price) : '',
-            it.listPrice != null ? String(it.listPrice) : '',
-            it.discount || '',
-            it.note || ''
-          ].join('|');
-
-          const prev = map.get(sig);
-          if (!prev) {
-            map.set(sig, it);
-          } else {
-            // 同内容保留 createdAt 更早的一条，保留原始状态
-            const prevTime = prev.createdAt || 0;
-            const curTime = it.createdAt || 0;
-            if (curTime < prevTime) map.set(sig, it);
-          }
-        });
-        return Array.from(map.values());
+        return dedupeScheduleRecords(list, true);
       }
 
-      function normalizeScheduleFromCloud(val) {
-        if (val == null) return [];
-        let rawList;
-        if (Array.isArray(val)) {
-          rawList = val.map((item, idx) => {
-            if (!item || typeof item !== 'object') return null;
-            return { ...item, id: item.id || String(idx) };
-          }).filter(Boolean);
-        } else if (typeof val === 'object') {
-          rawList = Object.keys(val).map(k => {
-            const item = val[k];
-            if (!item || typeof item !== 'object') return null;
-            // 强制用云端 key 作为 id，保证读写一致
-            return { ...item, id: k };
-          }).filter(Boolean);
-        } else {
-          rawList = [];
-        }
-        return dedupeScheduleBySignature(cleanSchedule(rawList));
+      function applyDecodedPriceData(decoded) {
+        const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
+        const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
+        const nextInline = (decoded.inline && typeof decoded.inline === 'object') ? decoded.inline : {};
+        const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
+        const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
+        const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
+
+        const same =
+          JSON.stringify(nextDomestic) === JSON.stringify(PRICE_DATA.domestic) &&
+          JSON.stringify(nextTbi) === JSON.stringify(PRICE_DATA.tbi) &&
+          JSON.stringify(nextInline) === JSON.stringify(INLINE_PRICE_DATA) &&
+          JSON.stringify(nextKk) === JSON.stringify(KK_PRICE_DATA) &&
+          JSON.stringify(nextLm) === JSON.stringify(LM_PRICE_DATA) &&
+          JSON.stringify(nextFd) === JSON.stringify(FD_PRICE_DATA);
+        if (same) return false;
+
+        PRICE_DATA.domestic = nextDomestic;
+        PRICE_DATA.tbi = nextTbi;
+
+        Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
+        Object.assign(INLINE_PRICE_DATA, nextInline);
+
+        Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
+        Object.assign(KK_PRICE_DATA, nextKk);
+
+        Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
+        Object.assign(LM_PRICE_DATA, nextLm);
+
+        Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
+        Object.assign(FD_PRICE_DATA, nextFd);
+
+        return true;
+      }
+
+      function rerenderAfterPriceChange() {
+        renderPriceBrandUI();
+        renderInlinePriceModelOptions();
+        renderKkPriceModelOptions();
+        if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
+        if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
+        if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
+        render();
       }
 
       async function loadPriceDataViaRest() {
@@ -4774,51 +4838,34 @@
           results.forEach(([k, v]) => { raw[k] = v; });
           const decoded = decodeFirebaseKeys(raw);
 
-          const nextDomestic = Array.isArray(decoded.domestic) ? decoded.domestic : [];
-          const nextTbi = Array.isArray(decoded.tbi) ? decoded.tbi : [];
-          const nextInline = (decoded.inline && typeof decoded.inline === 'object') ? decoded.inline : {};
-          const nextKk = (decoded.kk && typeof decoded.kk === 'object') ? decoded.kk : {};
-          const nextLm = (decoded.lm && typeof decoded.lm === 'object') ? decoded.lm : {};
-          const nextFd = (decoded.fd && typeof decoded.fd === 'object') ? decoded.fd : {};
-
-          PRICE_DATA.domestic = nextDomestic;
-          PRICE_DATA.tbi = nextTbi;
-
-          Object.keys(INLINE_PRICE_DATA).forEach(k => delete INLINE_PRICE_DATA[k]);
-          Object.assign(INLINE_PRICE_DATA, nextInline);
-
-          Object.keys(KK_PRICE_DATA).forEach(k => delete KK_PRICE_DATA[k]);
-          Object.assign(KK_PRICE_DATA, nextKk);
-
-          Object.keys(LM_PRICE_DATA).forEach(k => delete LM_PRICE_DATA[k]);
-          Object.assign(LM_PRICE_DATA, nextLm);
-
-          Object.keys(FD_PRICE_DATA).forEach(k => delete FD_PRICE_DATA[k]);
-          Object.assign(FD_PRICE_DATA, nextFd);
-
+          applyDecodedPriceData(decoded);
           cloudSyncReady = true;
           perfLog('REST 加载牌价完成', { ms: (performance.now() - t0).toFixed(0) });
 
-          renderPriceBrandUI();
-          renderInlinePriceModelOptions();
-          renderKkPriceModelOptions();
-          if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
-          if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
-          if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
-          render();
+          rerenderAfterPriceChange();
         } catch (err) {
           console.error('REST 加载牌价失败:', err);
           perfLog('REST 加载牌价失败', String(err));
-
-          // 失败也先把界面放出来，避免一直空白
           cloudSyncReady = true;
-          renderPriceBrandUI();
-          renderInlinePriceModelOptions();
-          renderKkPriceModelOptions();
-          if (typeof setLmPriceBrand === 'function') setLmPriceBrand(lmCurrentBrand || 'hiwin');
-          if (typeof renderFdSeriesOptions === 'function') renderFdSeriesOptions();
-          if (typeof renderFdOpOptions === 'function') renderFdOpOptions();
-          render();
+          rerenderAfterPriceChange();
+        }
+
+        // 实时监听牌价后续变更
+        if (typeof firebase !== 'undefined') {
+          try {
+            if (!firebase.apps.length) {
+              firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
+            }
+            firebase.database().ref(FIREBASE_PATHS.priceData).on('value', snap => {
+              const val = snap.val();
+              if (!val || typeof val !== 'object') return;
+              const decoded = decodeFirebaseKeys(val);
+              const changed = applyDecodedPriceData(decoded);
+              if (changed) rerenderAfterPriceChange();
+            });
+          } catch (e) {
+            console.error('牌价实时监听初始化失败:', e);
+          }
         }
       }
 
@@ -4869,7 +4916,7 @@
               firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
             }
 
-            const db = firebase.database();
+            const db = getFbDb();
             db.ref('.info/connected').on('value', s => {
               perfLog('Firebase 连接状态', s.val());
             });
@@ -4904,6 +4951,8 @@
               cloudApplyingRemote = false;
               renderAfterCloudUpdate();
             });
+
+            ensureScheduleArchiveLoaded();
           }
 
         } catch (err) {
@@ -4939,7 +4988,7 @@
             firebase.initializeApp({ databaseURL: FIREBASE_DB_URL });
           }
 
-          const db = firebase.database();
+          const db = getFbDb();
           db.ref('.info/connected').on('value', s => {
             perfLog('Firebase 连接状态', s.val());
           });
@@ -4975,7 +5024,7 @@
                   remoteArchived.forEach(it => {
                     if (it.id) archiveMap[it.id] = it;
                   });
-                  firebase.database()
+                  getFbDb()
                     .ref(FIREBASE_PATHS.scheduleArchive)
                     .update(sanitizeForFirebase(archiveMap))
                     .catch(console.error);
@@ -4984,7 +5033,7 @@
                   remoteOpen.forEach(it => {
                     if (it.id) openMap[it.id] = it;
                   });
-                  firebase.database()
+                  getFbDb()
                     .ref(FIREBASE_PATHS.scheduleItems)
                     .set(sanitizeForFirebase(openMap))
                     .catch(console.error);
@@ -5287,6 +5336,7 @@
           }
 
           perfLog('所有 Firebase 监听器已注册');
+          ensureScheduleArchiveLoaded();
           const chooseBtn = document.getElementById('chooseDirBtn');
           if (chooseBtn) chooseBtn.style.display = 'none';
           const statusEl = document.getElementById('storageStatus');
@@ -5533,22 +5583,37 @@
 
       /* ---------------- 公司筛选下拉 ---------------- */
 
+      const __selectOptionCache = new WeakMap();
+
       function renderCompanyFilterSelect(selectEl, currentValue, allowedIds) {
         const prev = currentValue || '';
-        selectEl.innerHTML = '';
-
-        const optAll = document.createElement('option');
-        optAll.value = '';
-        optAll.textContent = '全部公司';
-        selectEl.appendChild(optAll);
 
         let list;
         if (Array.isArray(allowedIds)) {
           const set = new Set(allowedIds);
           list = companies.filter(c => set.has(c.id));
         } else {
-          list = companies; // 库存登记仍使用全部公司
+          list = companies;
         }
+
+        const sig = list.map(c => c.id + '|' + getCompanyLabel(c)).join('\n');
+        const cached = __selectOptionCache.get(selectEl);
+
+        if (cached === sig) {
+          const exists = list.some(c => c.id === prev);
+          const next = exists ? prev : '';
+          if (selectEl.value !== next) selectEl.value = next;
+          return next;
+        }
+
+        __selectOptionCache.set(selectEl, sig);
+
+        selectEl.innerHTML = '';
+
+        const optAll = document.createElement('option');
+        optAll.value = '';
+        optAll.textContent = '全部公司';
+        selectEl.appendChild(optAll);
 
         list.forEach(c => {
           const opt = document.createElement('option');
@@ -5636,7 +5701,16 @@
         return matches.length === 1 ? matches[0] : null;
       }
 
+      let __companiesSidebarSig = '';
+
       function renderCompanySidebar() {
+        const sig = companies.map(c =>
+          [c.id, c.name || '', c.shortName || '', c.settlementType || ''].join('|')
+        ).join('\n');
+
+        if (sig === __companiesSidebarSig) return;
+        __companiesSidebarSig = sig;
+
         companyList.innerHTML = '';
         companies.forEach((c, idx) => {
           const row = document.createElement('div');
@@ -6096,6 +6170,83 @@
         el.appendChild(info);
       }
 
+      function makeSchedulePart(value, title) {
+        const span = document.createElement('span');
+        const text = (value || '').trim();
+        span.className = 'schedule-part';
+        span.textContent = text || '—';
+        if (text) {
+          span.classList.add('copyable');
+          span.title = title || '点击复制';
+          span.addEventListener('click', (e) => {
+            e.stopPropagation();
+            copyText(text).then(ok => {
+              if (!ok) return;
+              span.classList.add('copied');
+              setTimeout(() => span.classList.remove('copied'), 900);
+            });
+          });
+        }
+        return span;
+      }
+
+      function makeDateEditablePart(value, rec) {
+        const span = document.createElement('span');
+        const text = (value || '').trim();
+        span.className = 'schedule-part date-editable';
+        span.textContent = text || '—';
+        span.title = '点击重设交期';
+        span.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const input = document.createElement('input');
+          input.type = 'date';
+          input.className = 'schedule-date-input';
+          input.value = text || '';
+          let finished = false;
+          const finish = () => {
+            if (finished) return;
+            finished = true;
+            const newDate = input.value.trim();
+            if (newDate !== (rec.date || '')) {
+              rec.date = newDate;
+              render();
+              pushScheduleItemToCloud(rec);
+            } else {
+              render();
+            }
+          };
+          input.addEventListener('change', finish);
+          input.addEventListener('blur', finish);
+          span.replaceWith(input);
+          input.focus();
+          if (typeof input.showPicker === 'function') {
+            try { input.showPicker(); } catch (err) {}
+          }
+        });
+        return span;
+      }
+
+      function makeReconCopyPart(value) {
+        const span = document.createElement('span');
+        const text = String(value || '').trim();
+        span.className = 'recon-part';
+        span.textContent = text || '—';
+
+        if (text) {
+          span.classList.add('copyable');
+          span.title = '点击复制';
+          span.addEventListener('click', (e) => {
+            e.stopPropagation();
+            copyText(text).then(ok => {
+              if (!ok) return;
+              span.classList.add('copied');
+              setTimeout(() => span.classList.remove('copied'), 900);
+            });
+          });
+        }
+        return span;
+      }
+
       function renderSchedule() {
         scheduleListEl.innerHTML = '';
         const filtered = getFilteredScheduleItems();
@@ -6120,216 +6271,159 @@
         const startIdx = (schedulePage - 1) * SCHEDULE_PAGE_SIZE;
         const pageItems = sorted.slice(startIdx, startIdx + SCHEDULE_PAGE_SIZE);
 
-          pageItems.forEach(rec => {
-            const row = document.createElement('div');
-            row.className = 'schedule-item' + (rec.completed ? ' completed' : '');
+        pageItems.forEach(rec => {
+          const row = document.createElement('div');
+          row.className = 'schedule-item' + (rec.completed ? ' completed' : '');
 
-            // 左侧勾选框
-            const checkbox = document.createElement('input');
+          // 左侧勾选框（分享模式直接不创建）
+          let checkbox = null;
+          if (!isScheduleShareView) {
+            checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
             checkbox.className = 'schedule-check';
             checkbox.checked = selectedScheduleIds.has(rec.id);
             checkbox.title = '勾选此交期记录';
-            if (isScheduleShareView) {
-              checkbox.disabled = true;
-              checkbox.style.display = 'none';
-            }
             checkbox.addEventListener('change', () => {
               if (checkbox.checked) selectedScheduleIds.add(rec.id);
               else selectedScheduleIds.delete(rec.id);
               updateScheduleSelectAllButton();
             });
+          }
 
-            function makeSchedulePart(value, title) {
-              const span = document.createElement('span');
-              const text = (value || '').trim();
-              span.className = 'schedule-part';
-              span.textContent = text || '—';
-              if (text) {
-                span.classList.add('copyable');
-                span.title = title || '点击复制';
-                span.addEventListener('click', (e) => {
-                  e.stopPropagation();
-                  copyText(text).then(ok => {
-                    if (!ok) return;
-                    span.classList.add('copied');
-                    setTimeout(() => span.classList.remove('copied'), 900);
-                  });
-                });
-              }
-              return span;
-            }
+          const cell = document.createElement('div');
+          const hasValue = !!(rec.processNo || rec.date || rec.systemNo);
 
-            function makeDateEditablePart(value) {
-              const span = document.createElement('span');
-              const text = (value || '').trim();
-              span.className = 'schedule-part date-editable';
-              span.textContent = text || '—';
-              span.title = '点击重设交期';
-              span.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const input = document.createElement('input');
-                input.type = 'date';
-                input.className = 'schedule-date-input';
-                input.value = text || '';
-                let finished = false;
-                const finish = () => {
-                  if (finished) return;
-                  finished = true;
-                  const newDate = input.value.trim();
-                  if (newDate !== (rec.date || '')) {
-                    rec.date = newDate;
-                    render();
-                    pushScheduleItemToCloud(rec);
-                  } else {
-                    render();
-                  }
-                };
-                input.addEventListener('change', finish);
-                input.addEventListener('blur', finish);
-                span.replaceWith(input);
-                input.focus();
-                if (typeof input.showPicker === 'function') {
-                  try { input.showPicker(); } catch (err) {}
-                }
-              });
-              return span;
-            }
+          if (isScheduleShareView) {
+            // ===== 分享链接：显示全部内容 =====
+            cell.className = 'schedule-col share-schedule-detail' + (hasValue ? '' : ' empty-val');
 
-            const cell = document.createElement('div');
-            const hasValue = !!(rec.processNo || rec.date || rec.systemNo);
+            const topRow = document.createElement('div');
+            topRow.className = 'share-detail-top';
 
-            if (isScheduleShareView) {
-              // ===== 分享链接：显示全部内容 =====
-              cell.className = 'schedule-col share-schedule-detail' + (hasValue ? '' : ' empty-val');
+            topRow.appendChild(makeSchedulePart(rec.processNo, '点击复制流程号'));
 
-              const topRow = document.createElement('div');
-              topRow.className = 'share-detail-top';
+            const sep1 = document.createElement('span');
+            sep1.className = 'schedule-sep';
+            sep1.textContent = '/';
+            topRow.appendChild(sep1);
 
-              topRow.appendChild(makeSchedulePart(rec.processNo, '点击复制流程号'));
+            topRow.appendChild(makeDateEditablePart(rec.date, rec));
 
-              const sep1 = document.createElement('span');
-              sep1.className = 'schedule-sep';
-              sep1.textContent = '/';
-              topRow.appendChild(sep1);
+            const sep2 = document.createElement('span');
+            sep2.className = 'schedule-sep';
+            sep2.textContent = '/';
+            topRow.appendChild(sep2);
 
-              topRow.appendChild(makeDateEditablePart(rec.date));
+            topRow.appendChild(makeSchedulePart(rec.systemNo, '点击复制系统单号'));
 
-              const sep2 = document.createElement('span');
-              sep2.className = 'schedule-sep';
-              sep2.textContent = '/';
-              topRow.appendChild(sep2);
+            cell.appendChild(topRow);
 
-              topRow.appendChild(makeSchedulePart(rec.systemNo, '点击复制系统单号'));
+            const grid = document.createElement('div');
+            grid.className = 'share-detail-grid';
 
-              cell.appendChild(topRow);
+            const detailFields = [
+              ['客户单号', rec.customerNo || '—'],
+              ['型号', rec.model || '—'],
+              ['型号名称', rec.modelName || '—'],
+              ['客户型号', rec.customerModel || '—'],
+              ['型号代码', rec.modelCode || '—'],
+              ['数量', formatQty(rec.qty)],
+              ['单价', '¥' + formatMoney(rec.price)],
+              ['牌价', '¥' + formatMoney(rec.listPrice)],
+              ['折扣', rec.discount || '—'],
+              ['备注', rec.note || '—']
+            ];
 
-              const grid = document.createElement('div');
-              grid.className = 'share-detail-grid';
-
-              const detailFields = [
-                ['客户单号', rec.customerNo || '—'],
-                ['型号', rec.model || '—'],
-                ['型号名称', rec.modelName || '—'],
-                ['客户型号', rec.customerModel || '—'],
-                ['型号代码', rec.modelCode || '—'],
-                ['数量', formatQty(rec.qty)],
-                ['单价', '¥' + formatMoney(rec.price)],
-                ['牌价', '¥' + formatMoney(rec.listPrice)],
-                ['折扣', rec.discount || '—'],
-                ['备注', rec.note || '—']
-              ];
-
-              detailFields.forEach(([label, val]) => {
-                const item = document.createElement('span');
-                item.className = 'share-detail-item';
-                item.innerHTML = `<span class="share-detail-label">${escapeHtml(label)}：</span>${escapeHtml(String(val))}`;
-                grid.appendChild(item);
-              });
-
-              cell.appendChild(grid);
-            } else {
-              // ===== 完整链接：保持 流程号 / 交期 / 系统单号 =====
-              cell.className = 'schedule-col schedule-col-parts' + (hasValue ? '' : ' empty-val');
-
-              const sep1 = document.createElement('span');
-              sep1.className = 'schedule-sep';
-              sep1.textContent = '/';
-
-              const sep2 = document.createElement('span');
-              sep2.className = 'schedule-sep';
-              sep2.textContent = '/';
-
-              cell.appendChild(makeSchedulePart(rec.processNo, '点击复制流程号'));
-              cell.appendChild(sep1);
-              cell.appendChild(makeDateEditablePart(rec.date));
-              cell.appendChild(sep2);
-              cell.appendChild(makeSchedulePart(rec.systemNo, '点击复制系统单号'));
-            }
-
-            // 查看按钮
-            const viewBtn = document.createElement('button');
-            viewBtn.type = 'button';
-            viewBtn.className = 'schedule-view-btn';
-            viewBtn.textContent = '查看';
-            viewBtn.title = '查看/编辑交期记录';
-            viewBtn.addEventListener('click', () => openScheduleModal(rec));
-
-            // 未完成 / 已完成
-            const statusBtn = document.createElement('button');
-            statusBtn.type = 'button';
-            statusBtn.className = 'schedule-status-btn' + (rec.completed ? ' done' : '');
-            statusBtn.textContent = rec.completed ? '已完成' : '未完成';
-            statusBtn.title = rec.completed ? '点击标记为未完成' : '点击标记为已完成';
-            statusBtn.addEventListener('click', (e) => {
-              e.stopPropagation();
-              const newCompleted = !rec.completed;
-              rec.completed = newCompleted;
-
-              if (newCompleted) {
-                scheduleArchiveItems = dedupeScheduleRecords([
-                  ...scheduleArchiveItems.filter(x => x.id !== rec.id),
-                  rec
-                ]);
-                removeScheduleItemFromCloud(rec.id);
-                pushScheduleArchiveItemToCloud(rec);
-                if (!scheduleArchiveLoaded) ensureScheduleArchiveLoaded();
-              } else {
-                scheduleArchiveItems = scheduleArchiveItems.filter(x => x.id !== rec.id);
-                removeScheduleArchiveItemFromCloud(rec.id);
-                pushScheduleItemToCloud(rec);
-              }
-
-              saveAll();
-              render();
+            detailFields.forEach(([label, val]) => {
+              const item = document.createElement('span');
+              item.className = 'share-detail-item';
+              item.innerHTML = `<span class="share-detail-label">${escapeHtml(label)}：</span>${escapeHtml(String(val))}`;
+              grid.appendChild(item);
             });
 
-            row.appendChild(checkbox);
-            row.appendChild(cell);
-            // 分享模式只允许改交期，隐藏查看和未完成/已完成按钮
-            if (!isScheduleShareView) {
-              row.appendChild(viewBtn);
-              row.appendChild(statusBtn);
+            cell.appendChild(grid);
+          } else {
+            // ===== 完整链接：保持 流程号 / 交期 / 系统单号 =====
+            cell.className = 'schedule-col schedule-col-parts' + (hasValue ? '' : ' empty-val');
+
+            const sep1 = document.createElement('span');
+            sep1.className = 'schedule-sep';
+            sep1.textContent = '/';
+
+            const sep2 = document.createElement('span');
+            sep2.className = 'schedule-sep';
+            sep2.textContent = '/';
+
+            cell.appendChild(makeSchedulePart(rec.processNo, '点击复制流程号'));
+            cell.appendChild(sep1);
+            cell.appendChild(makeDateEditablePart(rec.date, rec));
+            cell.appendChild(sep2);
+            cell.appendChild(makeSchedulePart(rec.systemNo, '点击复制系统单号'));
+          }
+
+          // 查看按钮
+          const viewBtn = document.createElement('button');
+          viewBtn.type = 'button';
+          viewBtn.className = 'schedule-view-btn';
+          viewBtn.textContent = '查看';
+          viewBtn.title = '查看/编辑交期记录';
+          viewBtn.addEventListener('click', () => openScheduleModal(rec));
+
+          // 未完成 / 已完成
+          const statusBtn = document.createElement('button');
+          statusBtn.type = 'button';
+          statusBtn.className = 'schedule-status-btn' + (rec.completed ? ' done' : '');
+          statusBtn.textContent = rec.completed ? '已完成' : '未完成';
+          statusBtn.title = rec.completed ? '点击标记为未完成' : '点击标记为已完成';
+          statusBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const newCompleted = !rec.completed;
+            rec.completed = newCompleted;
+
+            if (newCompleted) {
+              scheduleArchiveItems = dedupeScheduleRecords([
+                ...scheduleArchiveItems.filter(x => x.id !== rec.id),
+                rec
+              ]);
+              removeScheduleItemFromCloud(rec.id);
+              pushScheduleArchiveItemToCloud(rec);
+              if (!scheduleArchiveLoaded) ensureScheduleArchiveLoaded();
+            } else {
+              scheduleArchiveItems = scheduleArchiveItems.filter(x => x.id !== rec.id);
+              removeScheduleArchiveItemFromCloud(rec.id);
+              pushScheduleItemToCloud(rec);
             }
 
-            // 现金公司开票按钮（分享模式隐藏）
-            if (isCashCompany(rec.companyId) && !isScheduleShareView) {
-              const invoiceBtn = document.createElement('button');
-              invoiceBtn.type = 'button';
-              invoiceBtn.className = 'schedule-invoice-btn' + (rec.invoiced ? ' invoiced' : '');
-              invoiceBtn.textContent = rec.invoiced ? '已开票' : '未开票';
-              invoiceBtn.title = rec.invoiced ? '点击改为未开票' : '点击改为已开票';
-              invoiceBtn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                rec.invoiced = !rec.invoiced;
-                render();
-                pushScheduleItemToCloud(rec);
-              });
-              row.appendChild(invoiceBtn);
-            }
-
-            scheduleListEl.appendChild(row);
+            saveAll();
+            render();
           });
+
+          if (checkbox) row.appendChild(checkbox);
+          row.appendChild(cell);
+          // 分享模式只允许改交期，隐藏查看和未完成/已完成按钮
+          if (!isScheduleShareView) {
+            row.appendChild(viewBtn);
+            row.appendChild(statusBtn);
+          }
+
+          // 现金公司开票按钮（分享模式隐藏）
+          if (isCashCompany(rec.companyId) && !isScheduleShareView) {
+            const invoiceBtn = document.createElement('button');
+            invoiceBtn.type = 'button';
+            invoiceBtn.className = 'schedule-invoice-btn' + (rec.invoiced ? ' invoiced' : '');
+            invoiceBtn.textContent = rec.invoiced ? '已开票' : '未开票';
+            invoiceBtn.title = rec.invoiced ? '点击改为未开票' : '点击改为已开票';
+            invoiceBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              rec.invoiced = !rec.invoiced;
+              render();
+              pushScheduleItemToCloud(rec);
+            });
+            row.appendChild(invoiceBtn);
+          }
+
+          scheduleListEl.appendChild(row);
+        });
 
         renderSchedulePagination(totalPages, schedulePage, totalCount);
         updateScheduleSelectAllButton(filtered);
@@ -6497,27 +6591,6 @@
 
           const partsWrap = document.createElement('div');
           partsWrap.className = 'recon-parts';
-
-          function makeReconCopyPart(value) {
-            const span = document.createElement('span');
-            const text = String(value || '').trim();
-            span.className = 'recon-part';
-            span.textContent = text || '—';
-
-            if (text) {
-              span.classList.add('copyable');
-              span.title = '点击复制';
-              span.addEventListener('click', (e) => {
-                e.stopPropagation();
-                copyText(text).then(ok => {
-                  if (!ok) return;
-                  span.classList.add('copied');
-                  setTimeout(() => span.classList.remove('copied'), 900);
-                });
-              });
-            }
-            return span;
-          }
 
           const reconVals = [rec.outboundNo, rec.trackingNo, rec.customerNo, rec.systemNo];
           reconVals.forEach((val, idx) => {
@@ -8250,7 +8323,9 @@
         if (typeof syncReconFromSchedule === 'function') syncReconFromSchedule = wrap('syncReconFromSchedule', syncReconFromSchedule);
       })();
 
-      init();
+      window.__SCRIPTS_READY__.then(function () {
+        init();
+      });
     })();
   </script>
 </body>
