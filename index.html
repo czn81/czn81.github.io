@@ -555,13 +555,28 @@
     .kk-extra-btns .inline-mount-btn { font-size: 0.7rem; padding: 4px 2px; }
     .kk-extra-btns .inline-mount-btn:disabled { opacity: .45; cursor: not-allowed; }
 
-    /* 直线电机第一行 */
+    /* 直线电机第一行：型号 / 行程 / 折扣 */
     .lm-price-top-row { gap: 4px; align-items: center; }
-    .lm-price-top-row #lmPriceModelSelect { flex: 1.40 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
-    .lm-price-top-row #lmPriceStrokeInput { flex: 1.35 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
-    .lm-price-top-row #lmPriceMoverInput { flex: 0.5 1 0; min-width: 0; padding: 5px 2px; font-size: 0.74rem; text-align: center; }
+    .lm-price-top-row #lmPriceModelSelect { flex: 1.25 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
+    .lm-price-top-row #lmPriceStrokeInput { flex: 1.0 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
     .lm-price-top-row #lmPriceOpSelect { flex: 0.85 1 0; min-width: 0; padding: 5px 3px; font-size: 0.74rem; }
-    .lm-price-body .price-result { margin-top: 0; flex: 1; min-width: 0; padding: 8px 6px; }
+
+    /* 第二行：驱动器 品牌 / 接口 / 型号 */
+    .lm-drive-row { gap: 4px; align-items: center; }
+    .lm-drive-row select { flex: 1 1 0; min-width: 0; padding: 5px 3px; font-size: 0.72rem; }
+
+    /* 下部：左侧 线长 / 动子数量，右侧牌价框占两行 */
+    .lm-price-body { display: flex; gap: 6px; margin-top: 8px; align-items: stretch; }
+    .lm-price-left { flex: 0 0 86px; display: flex; flex-direction: column; gap: 6px; }
+    .lm-price-left input {
+      width: 100%; min-width: 0; padding: 5px 4px; font-size: 0.74rem;
+      border: 1px solid #d1d5db; border-radius: 6px; outline: none;
+      text-align: center; background: #fff; color: #1f2937;
+      box-sizing: border-box;
+    }
+    .lm-price-left input:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.15); }
+    .lm-price-left input:disabled { background: #f3f4f6; color: #9ca3af; cursor: not-allowed; }
+    .lm-price-body .price-result { margin-top: 0; flex: 1; min-width: 0; padding: 8px 6px; justify-content: center; }
     .lm-price-body .price-value { font-size: 1.35rem; }
     .lm-price-body .price-copy-btn { padding: 3px 7px; font-size: 0.72rem; }
 
@@ -876,6 +891,13 @@
       padding-top: 7px;
       padding-bottom: 7px;
     }
+    /* 直线电机驱动器 / 线长（后续布局用，先预留） */
+    body.share-price-mode .lm-drive-row select,
+    body.share-price-mode .lm-price-left input {
+      font-size: 0.82rem;
+      padding-top: 7px;
+      padding-bottom: 7px;
+    }
 
     /* 窄屏时自动恢复单列，避免过挤 */
     @media (max-width: 900px) {
@@ -910,6 +932,18 @@
     body.share-price-mode #copySharePriceLinkBtn {
       display: none !important;
     }
+    /* 牌价修改弹窗 */
+    .price-edit-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+    .price-edit-row .form-field { flex: 1 1 120px; margin-bottom: 0; }
+    .pe-result-list { margin-top: 10px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px; background: #f9fafb; max-height: 220px; overflow-y: auto; }
+    .pe-result-item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #f3f4f6; font-size: 0.86rem; }
+    .pe-result-item:last-child { border-bottom: none; }
+    .pe-result-label { flex: 1; min-width: 0; word-break: break-all; font-weight: 500; }
+    .pe-result-price { flex: 0 0 96px; padding: 6px 8px; font-size: 0.86rem; border: 1px solid #d1d5db; border-radius: 6px; outline: none; text-align: right; }
+    .pe-result-price:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.15); }
+    .pe-result-del { flex-shrink: 0; background: #fee2e2; color: #dc2626; padding: 5px 9px; font-size: 0.78rem; border-radius: 6px; }
+    .pe-empty { color: #9ca3af; text-align: center; padding: 12px 6px; font-size: 0.84rem; }
+    body.share-price-mode #fdPriceEditBtn { display: none !important; }
   </style>
 </head>
 <body>
@@ -932,8 +966,8 @@
           <h3>模组牌价查询</h3>
           <div class="head-actions">
             <input id="priceImportInput" type="file" accept=".xlsx,.xls,.csv,.txt" hidden>
-            <button id="priceImportBtn" class="small-btn" type="button">导入牌价</button>
-            <button id="copySharePriceLinkBtn" class="small-btn" type="button">复制牌价链接</button>
+            <button id="priceImportBtn" class="small-btn" type="button">修改牌价</button>
+            <button id="copySharePriceLinkBtn" class="small-btn" type="button">分享链接</button>
           </div>
         </div>
 
@@ -1029,7 +1063,7 @@
           <h3>直线电机牌价查询</h3>
           <div class="head-actions">
             <input id="lmPriceImportInput" type="file" accept=".xlsx,.xls,.csv,.txt" hidden>
-            <button id="lmPriceImportBtn" class="small-btn" type="button">导入牌价</button>
+            <button id="lmPriceImportBtn" class="small-btn" type="button">修改牌价</button>
           </div>
         </div>
 
@@ -1057,6 +1091,9 @@
       <div class="side-card">
         <div class="card-head">
           <h3>动定子牌价查询</h3>
+          <div class="head-actions">
+            <button id="fdPriceEditBtn" class="small-btn" type="button">修改牌价</button>
+          </div>
         </div>
 
         <div class="price-filter-row fd-price-top-row">
@@ -1252,6 +1289,37 @@
         <button id="addCompanyBtn" class="small-btn primary-btn" type="button">添加</button>
       </div>
       <div id="companyList" style="overflow:auto; flex:1;"></div>
+    </div>
+  </div>
+
+  <!-- 修改牌价弹窗 -->
+  <div id="priceEditModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-content" style="max-width:640px;">
+      <div class="modal-header">
+        <h3>修改牌价</h3>
+        <button id="closePriceEditModalBtn" class="close-btn" type="button">×</button>
+      </div>
+      <div id="priceEditBody" style="overflow-y:auto; flex:1; min-height:0; padding-right:4px;"></div>
+      <div class="form-actions">
+        <button id="priceEditAddBtn" class="secondary" type="button">+ 新增牌价</button>
+        <button id="priceEditCancelBtn" class="secondary" type="button">关闭</button>
+        <button id="priceEditSaveBtn" class="primary-btn" type="button" style="padding:8px 16px;">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新增牌价小弹窗 -->
+  <div id="priceAddModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-content" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 id="priceAddTitle">新增牌价</h3>
+        <button id="closePriceAddModalBtn" class="close-btn" type="button">×</button>
+      </div>
+      <div id="priceAddBody" style="overflow-y:auto; flex:1; min-height:0; padding-right:4px;"></div>
+      <div class="form-actions">
+        <button id="priceAddCancelBtn" class="secondary" type="button">取消</button>
+        <button id="priceAddSaveBtn" class="primary-btn" type="button" style="padding:8px 16px;">保存</button>
+      </div>
     </div>
   </div>
 
@@ -2318,7 +2386,7 @@
         LM_PRICE_DATA[brand] = { models: modelNames, base, step, arrays };
       }
 
-      priceImportBtn.addEventListener('click', () => priceImportInput.click());
+      priceImportBtn.addEventListener('click', () => openPriceEditorModal('domestic'));
       priceImportInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -2975,6 +3043,119 @@
         'FHL210-125T1': 1428,
         'FHL210-125T2': 1428
       };
+      /* ---------------- 驱动器牌价数据 ---------------- */
+      const DRIVE_PRICE_DATA = {
+        '高创': {
+          '总线': {
+            'LDHD2-0032AEC': 1313, 'LDHD2-0062AEC': 1375,
+            'CDHD2S-0032AEC2': 1850, 'CDHD2S-4D52AEC2': 2100, 'CDHD2S-0062AEC2': 2263,
+            'CDHD2S-0064DEC2': 3500, 'CDHD2S-0082AEC2': 2500, 'CDHD2S-0102AEC2': 3250,
+            'CDHD2S-0124DEC2': 4875, 'CDHD2S-0132AEC2': 3332, 'CDHD2S-0244DEC2': 6875,
+            'CDHDE-0102AEB': 1813, 'CDHDE-4D52AEB': 950
+          },
+          '脉冲': {
+            'CDHD2S-0032AAP1': 1625, 'CDHD2S-0062AAP1': 1938, 'CDHD2S-0082AAP1': 2413,
+            'CDHD2S-0102AAP1': 3500, 'CDHD2S-0132AAP1': 3600, 'CDHD2S-4D52AAP1': 1750,
+            'CDHD2S-0082APN': 4250, 'CDHDE-0102AAP': 1688,
+            'CDHDE-4D52AAP': 975, 'CDHDE-4D52AAP-RT': 913
+          }
+        },
+        '菲格斯': {
+          '总线': {
+            'FGS-E1-NA6R0': 757, 'FGS-E1-NC010': 1338, 'FGS-E1-NC012': 1463,
+            'FGS-E1-NC8R0': 1275, 'FGS-E1-NT012': 2000,
+            'FGS-L0-NA3R0-L': 738, 'FGS-L0-NA6R0-L': 863
+          },
+          '脉冲': {
+            'FGS-E1-PA6R0': 644, 'FGS-E1-PC012': 1338, 'FGS-E1-PT021': 3125,
+            'FGS-L0-PA3R0-L': 613, 'FGS-L0-PA4R5-L': 675, 'FGS-L0-PA6R0-L': 725,
+            'FGS-L1-PA3R0': 832, 'FGS-L1-PA6R0': 882
+          }
+        },
+        'ISMC': {
+          '总线': {
+            'SDS01-A005EA000A': 1588, 'SDS01-A010EA000A': 1792,
+            'SSS01-A005EB000A': 1125,
+            'SSS01-A005EB000A（领益专用 1.61-2.7 预定限扭矩制动）': 1250,
+            'SSS01-A010EA000A': 1250, 'SSS01-A010EB000A': 1250,
+            'SSS01-A010EB000A-领益专用': 1250
+          },
+          '脉冲': {
+            'SDP01-A005CB100A（FL1448项目）': 1938, 'SDP01-A010CB000A': 1250,
+            'SDS01-A005CA00A': 1375, 'SDS01-A010CA000A': 1250,
+            'SSS01-A005CB100A （FL942 项目）': 1938,
+            'SSS01-A005CA000A': 1250, 'SSS01-A005CB000A': 1125,
+            'SSS01-A005CB100A-B': 2250,
+            'EDPO1-A003CB071A-A(EDP中介单轴插针款 3A canopen版 定制接口板 脉冲输入/输出 增量式编码器)': 938,
+            'SDS01A005CA000A': 1875,
+            'SD-A005CA0(diamond系列 canopen通讯 molex端子': 1588
+          }
+        },
+        '固高': {
+          '总线': {
+            'GSHD-0032AEC2-LM': 1688, 'GSHD-0032AGL2': 1750,
+            'GSHD-4D52AEC2-LM': 1838, 'GSHD-4D52AEC2-LR': 2563,
+            'GSHD-4D52AGL2-LM': 2125, 'GSHD-4D52AGL2-LR': 3063,
+            'GSHD-0062AEC2-LR': 2500, 'GSHD-0062AGL2-LM': 2288,
+            'GSHD-0102AEC2-LM': 2438, 'GSHD-0102AEC2-LR': 3625,
+            'GSHD-0102AGL2-LR': 4250, 'GSHD-0204DEC2-LR': 6000,
+            'GSHDpro-0032AGL2-LM': 2250
+          },
+          '脉冲': {
+            'GSFD-0031DAP1-LM': 1125, 'GSHD-0102AAP1-LM': 2500,
+            'GSHD-4D52AAP1-LM': 1838
+          }
+        },
+        '汇川': {
+          '总线': {
+            'SV660NT021-I': 5663, 'SV630AS2R8I': 713,
+            'SV630NS1R6I': 644, 'SV630NS2R8I': 697,
+            'SV660AS1R6I': 938, 'SV660AS2R8I': 860,
+            'SV660FS1R6I': 1125, 'SV660FS2R8I': 1125,
+            'SV660NS1R6I': 800, 'SV660NS2R8I': 800,
+            'SV670LNS012I': 2388, 'SV670LNS2R8I': 1800,
+            'SV670LNS5R5I': 1750, 'SV670LNS7R6I': 2000,
+            'SV670NS2R8I': 1125
+          },
+          '脉冲': {
+            'SV630PS1R6I': 715, 'SV630PS2R8I': 697,
+            'SV660PS1R6I': 802, 'SV660PS2R8I': 700,
+            'SV660PS5R5I': 994, 'SV670PS1R6I': 989,
+            'SV670PS2R8I': 1063
+          }
+        },
+        '三菱': {
+          '总线': {
+            'MR-J5-60G-RJ': 3563, 'MR-J5-60G-RJJ021': 3500,
+            'MR-J5-70A-RJ': 3913, 'MR-J5-70G-RJ': 3913,
+            'MR-J4-200B-RJJ001': 6750, 'MR-JE-40B（400W总线）': 1189
+          },
+          '脉冲': {
+            'MR-J5-40A-RJ': 3125, 'MR-J4-70B-RJJ001': 4375,
+            'MR-J4-350A-RJJ001': 6875,
+            'MR-JE-10A（三菱100W驱动器）': 1163, 'MR-JE-20A': 1218,
+            'MR-JE-40A（三菱400W驱动器）': 1325,
+            'MR-JE-70A（三菱750W驱动器）': 1750
+          }
+        },
+        '松下': {
+          '总线': {
+            'MADLN05BE': 1663, 'MADLN15BE': 1663,
+            'MBDLN25BE': 1775, 'MBDLN25BL': 1875,
+            'MCDLN35BE': 2063, 'MCDLN35BL': 2325,
+            'MDDLN45BL': 2750, 'MBDLT25BF(含x4、x5插头)': 2375,
+            'MCDLT35BF（松下750W总线）': 2475
+          },
+          '脉冲': {
+            'MADLN05SE': 1488, 'MADLN05SG': 1450, 'MADLN15SE': 1400,
+            'MBDLN25SE': 1463, 'MBDLN25SG': 1550, 'MBDLN25SL': 1713,
+            'MCDLN35SL': 2088, 'MDDLN45SL': 2188, 'MDDLN55SE': 2313,
+            'MADLT15SF': 1538, 'MBDLT05SF(多功能型)': 1688, 'MBDLT25SF': 1588,
+            'MCDLT35SF（通用）': 1938, 'MCDLT35SM011': 1975,
+            'MDDLT55SF（通用）': 2363, 'MFDLTA3SF': 4325
+          }
+        }
+      };
 
       const lmPriceBrandDomestic = document.getElementById('lmPriceBrandDomestic');
       const lmPriceBrandHiwin = document.getElementById('lmPriceBrandHiwin');
@@ -2985,6 +3166,10 @@
       const lmPriceMoverInput = document.getElementById('lmPriceMoverInput');
       const lmPriceMoverAddBtn = document.getElementById('lmPriceMoverAddBtn');
       const lmPriceResultEl = document.getElementById('lmPriceResult');
+      const lmDriveBrandSelect = document.getElementById('lmDriveBrandSelect');
+      const lmDriveIfaceSelect = document.getElementById('lmDriveIfaceSelect');
+      const lmDriveModelSelect = document.getElementById('lmDriveModelSelect');
+      const lmCableLengthInput = document.getElementById('lmCableLengthInput');
 
       let lmCurrentBrand = 'hiwin';
       let lmSelectedOp = '';
@@ -3037,6 +3222,63 @@
         });
 
         lmPriceOpSelect.value = lmSelectedOp || '';
+      }
+
+      function renderLmDriveBrandOptions(preserve) {
+        if (!lmDriveBrandSelect) return;
+        const prev = preserve ? lmDriveBrandSelect.value : '';
+        lmDriveBrandSelect.innerHTML = '<option value="">品牌</option>';
+        Object.keys(DRIVE_PRICE_DATA).forEach(brand => {
+          const opt = document.createElement('option');
+          opt.value = brand;
+          opt.textContent = brand;
+          lmDriveBrandSelect.appendChild(opt);
+        });
+        lmDriveBrandSelect.value = (prev && DRIVE_PRICE_DATA[prev]) ? prev : '';
+        renderLmDriveIfaceOptions(preserve);
+      }
+
+      function renderLmDriveIfaceOptions(preserve) {
+        if (!lmDriveIfaceSelect) return;
+        const brand = lmDriveBrandSelect ? lmDriveBrandSelect.value : '';
+        const prev = preserve ? lmDriveIfaceSelect.value : '';
+        lmDriveIfaceSelect.innerHTML = '<option value="">接口</option>';
+        if (!brand || !DRIVE_PRICE_DATA[brand]) {
+          lmDriveIfaceSelect.disabled = true;
+          lmDriveIfaceSelect.value = '';
+          renderLmDriveModelOptions(false);
+          return;
+        }
+        Object.keys(DRIVE_PRICE_DATA[brand]).forEach(iface => {
+          const opt = document.createElement('option');
+          opt.value = iface;
+          opt.textContent = iface;
+          lmDriveIfaceSelect.appendChild(opt);
+        });
+        lmDriveIfaceSelect.disabled = false;
+        lmDriveIfaceSelect.value = (prev && DRIVE_PRICE_DATA[brand][prev]) ? prev : '';
+        renderLmDriveModelOptions(preserve);
+      }
+
+      function renderLmDriveModelOptions(preserve) {
+        if (!lmDriveModelSelect) return;
+        const brand = lmDriveBrandSelect ? lmDriveBrandSelect.value : '';
+        const iface = lmDriveIfaceSelect ? lmDriveIfaceSelect.value : '';
+        const prev = preserve ? lmDriveModelSelect.value : '';
+        lmDriveModelSelect.innerHTML = '<option value="">驱动器型号</option>';
+        if (!brand || !iface || !DRIVE_PRICE_DATA[brand] || !DRIVE_PRICE_DATA[brand][iface]) {
+          lmDriveModelSelect.disabled = true;
+          lmDriveModelSelect.value = '';
+          return;
+        }
+        Object.keys(DRIVE_PRICE_DATA[brand][iface]).forEach(model => {
+          const opt = document.createElement('option');
+          opt.value = model;
+          opt.textContent = model;
+          lmDriveModelSelect.appendChild(opt);
+        });
+        lmDriveModelSelect.disabled = false;
+        lmDriveModelSelect.value = (prev && DRIVE_PRICE_DATA[brand][iface][prev] != null) ? prev : '';
       }
 
       function renderLmPriceBrandUI() {
@@ -3158,17 +3400,52 @@
         // 先算折扣后的价格
         let display = Math.ceil(v);
 
-        // 再加动子额外费用：动子数量 2 时加 1 份，3 时加 2 份，以此类推
         const moverQty = getLmMoverQty();
+        const hasDiscount = !!lmSelectedOp;
+        const extras = [];
+
+        // 动子额外费用（原逻辑，只在有折扣/动子>1 时加）
         const extraStep = getLmMoverExtra(modelName);
-        let moverExtraDesc = '';
-        if (moverQty > 1 && extraStep > 0) {
+        if (hasDiscount && moverQty > 1 && extraStep > 0) {
           const extraTotal = (moverQty - 1) * extraStep;
           display += extraTotal;
-          moverExtraDesc = `+其他物料费${formatNumber(extraTotal)}`;
+          extras.push(`+其他物料费${formatNumber(extraTotal)}`);
         }
 
-        const info = `${modelName}-${strokeNum}${moverExtraDesc}`;
+        // 线缆费用：只有选了折扣后才加上 线长 * 70 * 动子数量
+        if (hasDiscount && lmCableLengthInput) {
+          const cableRaw = lmCableLengthInput.value.trim();
+          if (cableRaw !== '') {
+            const cableLen = Number(cableRaw);
+            if (isFinite(cableLen) && cableLen >= 0) {
+              const cableCost = Math.ceil(cableLen * 70 * moverQty);
+              if (cableCost > 0) {
+                display += cableCost;
+                extras.push(`+线${formatNumber(cableCost)}`);
+              }
+            }
+          }
+        }
+
+        // 驱动器费用：只有选了折扣后才加上 驱动器单价 * 动子数量
+        if (hasDiscount && lmDriveBrandSelect && lmDriveIfaceSelect && lmDriveModelSelect) {
+          const brand = lmDriveBrandSelect.value;
+          const iface = lmDriveIfaceSelect.value;
+          const driveModel = lmDriveModelSelect.value;
+          if (brand && iface && driveModel) {
+            const drivePrice = DRIVE_PRICE_DATA[brand]?.[iface]?.[driveModel];
+            if (drivePrice != null && isFinite(drivePrice)) {
+              const driveCost = drivePrice * moverQty;
+              display += driveCost;
+              extras.push(`+驱动${formatNumber(driveCost)}`);
+            }
+          }
+        }
+
+        const infoParts = [`${modelName}-${strokeNum}`];
+        if (opDesc) infoParts.push(opDesc.trim());
+        if (extras.length) infoParts.push(extras.join(' '));
+        const info = infoParts.join(' ');
         renderLmPriceValue(display, info);
       }
 
@@ -3255,7 +3532,7 @@
       const lmPriceImportInput = document.getElementById('lmPriceImportInput');
 
       if (lmPriceImportBtn) {
-        lmPriceImportBtn.addEventListener('click', () => lmPriceImportInput.click());
+        lmPriceImportBtn.addEventListener('click', () => openPriceEditorModal('lm_' + lmCurrentBrand));
       }
 
       if (lmPriceImportInput) {
@@ -3292,6 +3569,30 @@
 
       renderLmPriceOpOptions();
       setLmPriceBrand('hiwin');
+      renderLmDriveBrandOptions(false);
+
+      if (lmDriveBrandSelect) {
+        lmDriveBrandSelect.addEventListener('change', () => {
+          renderLmDriveIfaceOptions(false);
+          if (lmPriceModelSelect.value && lmPriceStrokeInput.value.trim()) updateLmPriceResult();
+        });
+      }
+      if (lmDriveIfaceSelect) {
+        lmDriveIfaceSelect.addEventListener('change', () => {
+          renderLmDriveModelOptions(false);
+          if (lmPriceModelSelect.value && lmPriceStrokeInput.value.trim()) updateLmPriceResult();
+        });
+      }
+      if (lmDriveModelSelect) {
+        lmDriveModelSelect.addEventListener('change', () => {
+          if (lmPriceModelSelect.value && lmPriceStrokeInput.value.trim()) updateLmPriceResult();
+        });
+      }
+      if (lmCableLengthInput) {
+        lmCableLengthInput.addEventListener('input', () => {
+          if (lmPriceModelSelect.value && lmPriceStrokeInput.value.trim()) updateLmPriceResult();
+        });
+      }
 
       /* ---------------- 动定子牌价查询 ---------------- */
       const FD_PRICE_DATA = {};
@@ -4726,6 +5027,658 @@
         return out;
       }
 
+      /* ---------------- 修改牌价弹窗（增删改 + 云端同步） ---------------- */
+      const priceEditModal = document.getElementById('priceEditModal');
+      const priceAddModal = document.getElementById('priceAddModal');
+      let peCurrentModule = 'domestic';
+      let peSelections = {};
+      let peUpdateFns = [];
+      let priceAddHandler = null;
+
+      function savePriceDataToCloud(silent) {
+        if (isScheduleShareView || isPriceShareView) return;
+        if (typeof firebase === 'undefined' || !firebase.apps.length) {
+          if (!silent) alert('Firebase 未初始化');
+          return;
+        }
+        const payload = sanitizeForFirebase({
+          domestic: PRICE_DATA.domestic || [],
+          tbi: PRICE_DATA.tbi || [],
+          inline: INLINE_PRICE_DATA || {},
+          kk: KK_PRICE_DATA || {},
+          lm: LM_PRICE_DATA || {},
+          fd: FD_PRICE_DATA || {}
+        });
+        const safePayload = encodeFirebaseKeys(payload);
+        firebase.database().ref(FIREBASE_PATHS.priceData).set(safePayload).then(() => {
+          if (!silent) alert('牌价已同步到云端');
+        }).catch(err => {
+          console.error('priceData 上传失败:', err);
+          alert('同步失败：' + err.message);
+        });
+      }
+
+      function openPriceEditorModal(defaultModule) {
+        if (isScheduleShareView || isPriceShareView) return;
+        peCurrentModule = defaultModule || 'domestic';
+        peSelections = {};
+        priceEditModal.classList.remove('hidden');
+        renderPriceEditor();
+      }
+
+      function peMakeSelect(labelText, options, value, onChange) {
+        const wrap = document.createElement('div');
+        wrap.className = 'form-field';
+        const label = document.createElement('label');
+        label.textContent = labelText;
+        const sel = document.createElement('select');
+        options.forEach(([val, text]) => {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = text;
+          sel.appendChild(opt);
+        });
+        sel.value = value || '';
+        sel.addEventListener('change', () => onChange(sel.value));
+        wrap.appendChild(label);
+        wrap.appendChild(sel);
+        return wrap;
+      }
+
+      function renderPriceEditor() {
+        const body = document.getElementById('priceEditBody');
+        if (!body) return;
+        body.innerHTML = '';
+
+        const modRow = document.createElement('div');
+        modRow.className = 'price-edit-row';
+        const modSelect = peMakeSelect('牌价模块', [
+          ['domestic', '模组牌价 - 国产'],
+          ['tbi', '模组牌价 - TBI'],
+          ['inline', '模组牌价 - 内嵌'],
+          ['kk', '模组牌价 - KK'],
+          ['lm_domestic', '直线电机 - 国产'],
+          ['lm_hiwin', '直线电机 - 上银'],
+          ['lm_thk', '直线电机 - THK'],
+          ['fd', '动定子牌价']
+        ], peCurrentModule, (val) => {
+          peCurrentModule = val;
+          peSelections = {};
+          renderPriceEditor();
+        });
+        modRow.appendChild(modSelect);
+        body.appendChild(modRow);
+
+        const filtersWrap = document.createElement('div');
+        filtersWrap.id = 'peFiltersWrap';
+        body.appendChild(filtersWrap);
+
+        const resultsWrap = document.createElement('div');
+        resultsWrap.id = 'peResultsWrap';
+        body.appendChild(resultsWrap);
+
+        renderPriceEditorFilters();
+      }
+
+      function renderPriceEditorFilters() {
+        const wrap = document.getElementById('peFiltersWrap');
+        if (!wrap) return;
+        wrap.innerHTML = '';
+
+        const row = document.createElement('div');
+        row.className = 'price-edit-row';
+        wrap.appendChild(row);
+
+        const mod = peCurrentModule;
+
+        if (mod === 'domestic' || mod === 'tbi') {
+          const rows = PRICE_DATA[mod] || [];
+          const models = [...new Set(rows.map(r => r.m))];
+          const modelSel = peMakeSelect('型号', [['', '请选择型号'], ...models.map(m => [m, m])], peSelections.model || '', (val) => {
+            peSelections.model = val;
+            peSelections.lead = '';
+            peSelections.stroke = '';
+            renderPriceEditorFilters();
+          });
+          row.appendChild(modelSel);
+
+          const leadRows = rows.filter(r => r.m === peSelections.model);
+          const leads = [...new Set(leadRows.map(r => r.l))];
+          const leadSel = peMakeSelect('导程', [['', '请选择导程'], ...leads.map(l => [l, l])], peSelections.lead || '', (val) => {
+            peSelections.lead = val;
+            peSelections.stroke = '';
+            renderPriceEditorFilters();
+          });
+          leadSel.querySelector('select').disabled = !peSelections.model;
+          row.appendChild(leadSel);
+
+          const leadRow = leadRows.find(r => r.l === peSelections.lead);
+          const strokes = [];
+          if (leadRow && Array.isArray(leadRow.v)) {
+            for (let i = 0; i < leadRow.v.length; i++) {
+              strokes.push(String(leadRow.s + i * 50));
+            }
+          }
+          const strokeSel = peMakeSelect('行程', [['', '请选择行程'], ...strokes.map(s => [s, s])], peSelections.stroke || '', (val) => {
+            peSelections.stroke = val;
+            renderPriceEditorResults();
+          });
+          strokeSel.querySelector('select').disabled = !peSelections.lead;
+          row.appendChild(strokeSel);
+        }
+
+        else if (mod === 'inline') {
+          const keys = Object.keys(INLINE_PRICE_DATA);
+          const modelSel = peMakeSelect('型号-导程', [['', '请选择型号'], ...keys.map(k => [k, k])], peSelections.model || '', (val) => {
+            peSelections.model = val;
+            peSelections.stroke = '';
+            peSelections.mount = '';
+            renderPriceEditorFilters();
+          });
+          row.appendChild(modelSel);
+
+          const cfg = peSelections.model ? INLINE_PRICE_DATA[peSelections.model] : null;
+          const strokes = [];
+          if (cfg) {
+            for (let s = cfg.minStroke; s <= cfg.maxStroke; s += cfg.step) strokes.push(String(s));
+          }
+          const strokeSel = peMakeSelect('行程', [['', '请选择行程'], ...strokes.map(s => [s, s])], peSelections.stroke || '', (val) => {
+            peSelections.stroke = val;
+            renderPriceEditorResults();
+          });
+          strokeSel.querySelector('select').disabled = !cfg;
+          row.appendChild(strokeSel);
+
+          const mountSel = peMakeSelect('折向', [['', '请选择折向'], ['direct', '直连'], ['side', '侧连']], peSelections.mount || '', (val) => {
+            peSelections.mount = val;
+            renderPriceEditorResults();
+          });
+          mountSel.querySelector('select').disabled = !cfg;
+          row.appendChild(mountSel);
+        }
+
+        else if (mod === 'kk') {
+          const models = Object.keys(KK_PRICE_DATA);
+          const modelSel = peMakeSelect('型号', [['', '请选择型号'], ...models.map(m => [m, m])], peSelections.model || '', (val) => {
+            peSelections.model = val;
+            peSelections.lead = '';
+            peSelections.stroke = '';
+            renderPriceEditorFilters();
+          });
+          row.appendChild(modelSel);
+
+          const leads = (peSelections.model && KK_PRICE_DATA[peSelections.model]) ? Object.keys(KK_PRICE_DATA[peSelections.model]) : [];
+          const leadSel = peMakeSelect('导程', [['', '请选择导程'], ...leads.map(l => [l, l])], peSelections.lead || '', (val) => {
+            peSelections.lead = val;
+            peSelections.stroke = '';
+            renderPriceEditorFilters();
+          });
+          leadSel.querySelector('select').disabled = !peSelections.model;
+          row.appendChild(leadSel);
+
+          const strokes = (peSelections.model && peSelections.lead && KK_PRICE_DATA[peSelections.model][peSelections.lead])
+            ? Object.keys(KK_PRICE_DATA[peSelections.model][peSelections.lead]) : [];
+          const strokeSel = peMakeSelect('行程', [['', '请选择行程'], ...strokes.map(s => [s, s])], peSelections.stroke || '', (val) => {
+            peSelections.stroke = val;
+            renderPriceEditorResults();
+          });
+          strokeSel.querySelector('select').disabled = !peSelections.lead;
+          row.appendChild(strokeSel);
+        }
+
+        else if (mod.startsWith('lm_')) {
+          const brand = mod.replace('lm_', '');
+          const data = LM_PRICE_DATA[brand] || { models: [] };
+          const models = data.models || [];
+          const modelSel = peMakeSelect('型号', [['', '请选择型号'], ...models.map((m, idx) => [String(idx), m])], peSelections.modelIdx || '', (val) => {
+            peSelections.modelIdx = val;
+            peSelections.stroke = '';
+            renderPriceEditorFilters();
+          });
+          row.appendChild(modelSel);
+
+          const strokeWrap = document.createElement('div');
+          strokeWrap.className = 'form-field';
+          const strokeLabel = document.createElement('label');
+          strokeLabel.textContent = '行程';
+          const strokeInput = document.createElement('input');
+          strokeInput.type = 'number';
+          strokeInput.min = '60';
+          strokeInput.max = '3660';
+          strokeInput.step = '60';
+          strokeInput.placeholder = '60的倍数';
+          strokeInput.value = peSelections.stroke || '';
+          strokeInput.disabled = peSelections.modelIdx === '' || peSelections.modelIdx == null;
+          strokeInput.addEventListener('input', () => {
+            peSelections.stroke = strokeInput.value;
+            renderPriceEditorResults();
+          });
+          strokeWrap.appendChild(strokeLabel);
+          strokeWrap.appendChild(strokeInput);
+          row.appendChild(strokeWrap);
+        }
+
+        else if (mod === 'fd') {
+          const seriesList = Object.keys(FD_PRICE_DATA);
+          const seriesSel = peMakeSelect('系列', [['', '请选择系列'], ...seriesList.map(s => [s, s])], peSelections.series || '', (val) => {
+            peSelections.series = val;
+            peSelections.type = '';
+            peSelections.model = '';
+            renderPriceEditorFilters();
+          });
+          row.appendChild(seriesSel);
+
+          const typeSel = peMakeSelect('类型', [['', '请选择'], ['movers', '动子'], ['stators', '定子']], peSelections.type || '', (val) => {
+            peSelections.type = val;
+            peSelections.model = '';
+            renderPriceEditorFilters();
+          });
+          typeSel.querySelector('select').disabled = !peSelections.series;
+          row.appendChild(typeSel);
+
+          const models = (peSelections.series && peSelections.type && FD_PRICE_DATA[peSelections.series])
+            ? Object.keys(FD_PRICE_DATA[peSelections.series][peSelections.type] || {}) : [];
+          const modelSel = peMakeSelect('型号', [['', '请选择型号'], ...models.map(m => [m, m])], peSelections.model || '', (val) => {
+            peSelections.model = val;
+            renderPriceEditorResults();
+          });
+          modelSel.querySelector('select').disabled = !peSelections.type;
+          row.appendChild(modelSel);
+        }
+
+        renderPriceEditorResults();
+      }
+
+      function renderPriceEditorResults() {
+        const resWrap = document.getElementById('peResultsWrap');
+        if (!resWrap) return;
+        resWrap.innerHTML = '';
+
+        const list = document.createElement('div');
+        list.className = 'pe-result-list';
+        resWrap.appendChild(list);
+        peUpdateFns = [];
+
+        const addEmpty = (msg) => {
+          const p = document.createElement('p');
+          p.className = 'pe-empty';
+          p.textContent = msg;
+          list.appendChild(p);
+        };
+
+        const addResultRow = (labelText, currentPrice, applyObj, confirmText) => {
+          const row = document.createElement('div');
+          row.className = 'pe-result-item';
+          const label = document.createElement('div');
+          label.className = 'pe-result-label';
+          label.textContent = labelText;
+
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.step = 'any';
+          input.min = '0';
+          input.className = 'pe-result-price';
+          input.value = currentPrice != null ? String(currentPrice) : '';
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'pe-result-del';
+          delBtn.textContent = '删除';
+          delBtn.addEventListener('click', () => {
+            if (!confirm(confirmText || '确定删除该牌价吗？')) return;
+            applyObj.remove();
+            savePriceDataToCloud(true);
+            peSelections = {};
+            renderPriceEditorFilters();
+          });
+
+          row.appendChild(label);
+          row.appendChild(input);
+          row.appendChild(delBtn);
+          list.appendChild(row);
+
+          peUpdateFns.push(() => {
+            const raw = input.value.trim();
+            if (raw === '') return false;
+            const val = Number(raw);
+            if (!isFinite(val) || val < 0) { alert('价格必须为大于等于 0 的数字'); return false; }
+            if (currentPrice != null && Math.abs(val - currentPrice) < 1e-9) return false;
+            applyObj.set(val);
+            return true;
+          });
+        };
+
+        const mod = peCurrentModule;
+
+        if (mod === 'domestic' || mod === 'tbi') {
+          if (!peSelections.model || !peSelections.lead || !peSelections.stroke) {
+            addEmpty('请选择型号、导程和行程');
+            return;
+          }
+          const rows = PRICE_DATA[mod] || [];
+          const row = rows.find(r => r.m === peSelections.model && r.l === peSelections.lead);
+          const strokeNum = Number(peSelections.stroke);
+          const idx = row ? Math.round((strokeNum - row.s) / 50) : -1;
+          if (!row || idx < 0 || idx >= row.v.length) {
+            addEmpty('未找到对应牌价');
+            return;
+          }
+          const cur = row.v[idx];
+          addResultRow(`${row.m}-${row.l}-${strokeNum}`, cur, {
+            set: (v) => { row.v[idx] = v; },
+            remove: () => {
+              const i = rows.indexOf(row);
+              if (i >= 0) rows.splice(i, 1);
+            }
+          }, `确定删除型号导程牌价（${row.m}-${row.l}）吗？`);
+        }
+
+        else if (mod === 'inline') {
+          if (!peSelections.model || !peSelections.stroke || !peSelections.mount) {
+            addEmpty('请选择型号、行程和折向');
+            return;
+          }
+          const cfg = INLINE_PRICE_DATA[peSelections.model];
+          if (!cfg) { addEmpty('未找到对应牌价'); return; }
+          const strokeNum = Number(peSelections.stroke);
+          const idx = Math.round((strokeNum - cfg.minStroke) / cfg.step);
+          const arr = cfg[peSelections.mount];
+          if (!arr || idx < 0 || idx >= arr.length) { addEmpty('未找到对应价格'); return; }
+          const cur = arr[idx];
+          addResultRow(`${peSelections.model}-${peSelections.mount === 'direct' ? '直连' : '侧连'}-${strokeNum}`, cur, {
+            set: (v) => { arr[idx] = v; },
+            remove: () => { delete INLINE_PRICE_DATA[peSelections.model]; }
+          }, `确定删除型号牌价（${peSelections.model}）吗？`);
+        }
+
+        else if (mod === 'kk') {
+          if (!peSelections.model || !peSelections.lead || !peSelections.stroke) {
+            addEmpty('请选择型号、导程和行程');
+            return;
+          }
+          const modelObj = KK_PRICE_DATA[peSelections.model];
+          const leadObj = modelObj && modelObj[peSelections.lead];
+          if (!leadObj) { addEmpty('未找到对应牌价'); return; }
+          const cur = leadObj[peSelections.stroke];
+          if (cur == null || !isFinite(cur)) { addEmpty('未找到对应价格'); return; }
+          addResultRow(`${peSelections.model}-${peSelections.lead}-${peSelections.stroke}`, cur, {
+            set: (v) => { leadObj[peSelections.stroke] = v; },
+            remove: () => {
+              delete leadObj[peSelections.stroke];
+              if (Object.keys(leadObj).length === 0) delete modelObj[peSelections.lead];
+              if (Object.keys(modelObj).length === 0) delete KK_PRICE_DATA[peSelections.model];
+            }
+          }, `确定删除牌价（${peSelections.model}-${peSelections.lead}-${peSelections.stroke}）吗？`);
+        }
+
+        else if (mod.startsWith('lm_')) {
+          const brand = mod.replace('lm_', '');
+          const data = LM_PRICE_DATA[brand];
+          const modelIdxStr = peSelections.modelIdx;
+          const strokeRaw = peSelections.stroke;
+          if (modelIdxStr === '' || modelIdxStr == null || !strokeRaw) {
+            addEmpty('请选择型号并输入行程');
+            return;
+          }
+          const modelIdx = Number(modelIdxStr);
+          const strokeNum = Number(strokeRaw);
+          const idx = (strokeNum - 60) / 60;
+          if (!Number.isInteger(idx) || idx < 0 || idx > 60) {
+            addEmpty('行程需为 60~3660，且为 60 的倍数');
+            return;
+          }
+          let cur = null;
+          if (data.step && data.step[modelIdx] != null) {
+            cur = data.base[modelIdx] + idx * data.step[modelIdx];
+          } else {
+            const arr = data.arrays && data.arrays[modelIdx];
+            cur = arr ? arr[idx] : null;
+          }
+          if (cur == null || !isFinite(cur)) { addEmpty('该行程暂无价格，可点新增补齐'); return; }
+          addResultRow(`${data.models[modelIdx]}-${strokeNum}`, cur, {
+            set: (v) => {
+              if (!data.arrays) data.arrays = {};
+              if (!Array.isArray(data.arrays[modelIdx])) data.arrays[modelIdx] = [];
+              data.arrays[modelIdx][idx] = v;
+            },
+            remove: () => {
+              data.models.splice(modelIdx, 1);
+              if (Array.isArray(data.base)) data.base.splice(modelIdx, 1);
+              if (Array.isArray(data.step)) data.step.splice(modelIdx, 1);
+              const newArrays = {};
+              if (data.arrays) {
+                Object.keys(data.arrays).forEach(k => {
+                  const ki = Number(k);
+                  if (ki === modelIdx) return;
+                  newArrays[ki > modelIdx ? ki - 1 : ki] = data.arrays[k];
+                });
+              }
+              data.arrays = newArrays;
+            }
+          }, `确定删除直线电机型号（${data.models[modelIdx]}）吗？`);
+        }
+
+        else if (mod === 'fd') {
+          if (!peSelections.series || !peSelections.type || !peSelections.model) {
+            addEmpty('请选择系列、类型和型号');
+            return;
+          }
+          const seriesObj = FD_PRICE_DATA[peSelections.series];
+          const map = seriesObj && seriesObj[peSelections.type];
+          if (!map) { addEmpty('未找到对应牌价'); return; }
+          const cur = map[peSelections.model];
+          if (cur == null || !isFinite(cur)) { addEmpty('未找到对应价格'); return; }
+          addResultRow(`${peSelections.series}-${peSelections.type === 'movers' ? '动子' : '定子'}-${peSelections.model}`, cur, {
+            set: (v) => { map[peSelections.model] = v; },
+            remove: () => {
+              delete map[peSelections.model];
+              if (Object.keys(map).length === 0) delete seriesObj[peSelections.type];
+              if (Object.keys(seriesObj).length === 0) delete FD_PRICE_DATA[peSelections.series];
+            }
+          }, `确定删除牌价（${peSelections.series}-${peSelections.model}）吗？`);
+        }
+      }
+
+      function parsePriceListForAdd(str) {
+        const tokens = String(str || '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+        if (!tokens.length) return null;
+        const nums = tokens.map(s => Number(s));
+        if (nums.some(n => !isFinite(n) || n < 0)) return null;
+        return nums;
+      }
+
+      function openPriceAddModal() {
+        const body = document.getElementById('priceAddBody');
+        if (!body) return;
+        body.innerHTML = '';
+        priceAddHandler = null;
+        const mod = peCurrentModule;
+        let inputs = {};
+
+        if (mod === 'domestic' || mod === 'tbi') {
+          inputs.model = document.createElement('input'); inputs.model.placeholder = '型号（自动转大写）';
+          inputs.lead = document.createElement('input'); inputs.lead.placeholder = '导程，如 05 / 10';
+          inputs.start = document.createElement('input'); inputs.start.type = 'number'; inputs.start.value = '50';
+          inputs.prices = document.createElement('input'); inputs.prices.placeholder = '价格列表，逗号分隔（每50递增）';
+          body.appendChild(makeField('型号', inputs.model));
+          body.appendChild(makeField('导程', inputs.lead));
+          body.appendChild(makeField('起始行程', inputs.start));
+          body.appendChild(makeField('价格列表', inputs.prices));
+          priceAddHandler = () => {
+            const model = inputs.model.value.trim().toUpperCase();
+            const lead = inputs.lead.value.trim();
+            const startS = Number(inputs.start.value);
+            const prices = parsePriceListForAdd(inputs.prices.value);
+            if (!model || !lead || !isFinite(startS) || startS <= 0 || !prices) return '请完整填写型号、导程、起始行程和价格列表';
+            const arr = PRICE_DATA[mod];
+            const existing = arr.find(r => r.m.toUpperCase() === model && r.l === lead);
+            if (existing) { existing.s = startS; existing.v = prices; }
+            else { arr.push({ m: model, l: lead, s: startS, v: prices }); }
+            return null;
+          };
+        }
+
+        else if (mod === 'inline') {
+          inputs.key = document.createElement('input'); inputs.key.placeholder = '型号-导程，如 FTH40-05/10';
+          inputs.min = document.createElement('input'); inputs.min.type = 'number'; inputs.min.value = '50';
+          inputs.direct = document.createElement('input'); inputs.direct.placeholder = '直连价格列表（逗号分隔，每50递增）';
+          inputs.side = document.createElement('input'); inputs.side.placeholder = '侧连价格列表（逗号分隔，每50递增）';
+          body.appendChild(makeField('型号-导程', inputs.key));
+          body.appendChild(makeField('起始行程', inputs.min));
+          body.appendChild(makeField('直连价格列表', inputs.direct));
+          body.appendChild(makeField('侧连价格列表', inputs.side));
+          priceAddHandler = () => {
+            const key = inputs.key.value.trim();
+            const minS = Number(inputs.min.value);
+            const dArr = parsePriceListForAdd(inputs.direct.value) || [];
+            const sArr = parsePriceListForAdd(inputs.side.value) || [];
+            const len = Math.max(dArr.length, sArr.length);
+            if (!key || !isFinite(minS) || minS <= 0 || len === 0) return '请填写型号-导程、起始行程和至少一侧的价格列表';
+            const direct = new Array(len).fill(null);
+            const side = new Array(len).fill(null);
+            dArr.forEach((v, i) => direct[i] = v);
+            sArr.forEach((v, i) => side[i] = v);
+            INLINE_PRICE_DATA[key] = {
+              minStroke: minS,
+              maxStroke: minS + (len - 1) * 50,
+              step: 50,
+              direct,
+              side
+            };
+            return null;
+          };
+        }
+
+        else if (mod === 'kk') {
+          inputs.model = document.createElement('input'); inputs.model.placeholder = '型号';
+          inputs.lead = document.createElement('input'); inputs.lead.placeholder = '导程';
+          inputs.stroke = document.createElement('input'); inputs.stroke.placeholder = '行程';
+          inputs.price = document.createElement('input'); inputs.price.type = 'number'; inputs.price.min = '0';
+          body.appendChild(makeField('型号', inputs.model));
+          body.appendChild(makeField('导程', inputs.lead));
+          body.appendChild(makeField('行程', inputs.stroke));
+          body.appendChild(makeField('价格', inputs.price));
+          priceAddHandler = () => {
+            const m = inputs.model.value.trim();
+            const l = inputs.lead.value.trim();
+            const s = inputs.stroke.value.trim();
+            const p = Number(inputs.price.value);
+            if (!m || !l || !s || !isFinite(p) || p < 0) return '请完整填写型号、导程、行程和价格';
+            if (!KK_PRICE_DATA[m]) KK_PRICE_DATA[m] = {};
+            if (!KK_PRICE_DATA[m][l]) KK_PRICE_DATA[m][l] = {};
+            KK_PRICE_DATA[m][l][s] = p;
+            return null;
+          };
+        }
+
+        else if (mod.startsWith('lm_')) {
+          const brand = mod.replace('lm_', '');
+          inputs.model = document.createElement('input'); inputs.model.placeholder = '型号';
+          inputs.start = document.createElement('input'); inputs.start.type = 'number'; inputs.start.value = '60';
+          inputs.prices = document.createElement('input'); inputs.prices.placeholder = '价格列表（每60递增）';
+          body.appendChild(makeField('型号', inputs.model));
+          body.appendChild(makeField('起始行程', inputs.start));
+          body.appendChild(makeField('价格列表', inputs.prices));
+          priceAddHandler = () => {
+            const model = inputs.model.value.trim();
+            const startS = Number(inputs.start.value);
+            const prices = parsePriceListForAdd(inputs.prices.value);
+            if (!model || !isFinite(startS) || startS < 60 || (startS - 60) % 60 !== 0 || !prices) {
+              return '请填写型号、起始行程（60的倍数且≥60）和价格列表';
+            }
+            const data = LM_PRICE_DATA[brand];
+            if (!data) return '品牌数据不存在';
+            if (!Array.isArray(data.models)) data.models = [];
+            if (!Array.isArray(data.base)) data.base = [];
+            if (!Array.isArray(data.step)) data.step = [];
+            if (!data.arrays) data.arrays = {};
+
+            let idx = data.models.findIndex(m => m.toUpperCase() === model.toUpperCase());
+            if (idx === -1) {
+              idx = data.models.length;
+              data.models.push(model);
+              data.base.push(0);
+              data.step.push(null);
+            }
+            const startIdx = Math.round((startS - 60) / 60);
+            const arr = new Array(startIdx + prices.length).fill(null);
+            prices.forEach((p, i) => { arr[startIdx + i] = p; });
+            data.arrays[idx] = arr;
+            return null;
+          };
+        }
+
+        else if (mod === 'fd') {
+          inputs.series = document.createElement('input'); inputs.series.placeholder = '系列';
+          inputs.type = document.createElement('select');
+          inputs.type.innerHTML = '<option value="movers">动子</option><option value="stators">定子</option>';
+          inputs.model = document.createElement('input'); inputs.model.placeholder = '型号';
+          inputs.price = document.createElement('input'); inputs.price.type = 'number'; inputs.price.min = '0';
+          body.appendChild(makeField('系列', inputs.series));
+          body.appendChild(makeField('类型', inputs.type));
+          body.appendChild(makeField('型号', inputs.model));
+          body.appendChild(makeField('价格', inputs.price));
+          priceAddHandler = () => {
+            const series = inputs.series.value.trim();
+            const type = inputs.type.value;
+            const model = inputs.model.value.trim();
+            const p = Number(inputs.price.value);
+            if (!series || !model || !isFinite(p) || p < 0) return '请完整填写系列、型号和价格';
+            if (!FD_PRICE_DATA[series]) FD_PRICE_DATA[series] = { movers: {}, stators: {} };
+            if (!FD_PRICE_DATA[series][type]) FD_PRICE_DATA[series][type] = {};
+            FD_PRICE_DATA[series][type][model] = p;
+            return null;
+          };
+        }
+
+        const titleEl = document.getElementById('priceAddTitle');
+        if (titleEl) titleEl.textContent = '新增牌价 - ' + mod;
+        priceAddModal.classList.remove('hidden');
+      }
+
+      /* 事件绑定 */
+      if (priceEditModal) {
+        const close1 = document.getElementById('closePriceEditModalBtn');
+        const close2 = document.getElementById('priceEditCancelBtn');
+        const addBtn = document.getElementById('priceEditAddBtn');
+        const saveBtn = document.getElementById('priceEditSaveBtn');
+
+        if (close1) close1.addEventListener('click', () => priceEditModal.classList.add('hidden'));
+        if (close2) close2.addEventListener('click', () => priceEditModal.classList.add('hidden'));
+        if (addBtn) addBtn.addEventListener('click', openPriceAddModal);
+        if (saveBtn) saveBtn.addEventListener('click', () => {
+          let changed = false;
+          peUpdateFns.forEach(fn => { if (fn()) changed = true; });
+          if (!changed) { alert('没有修改任何价格'); return; }
+          savePriceDataToCloud();
+          peSelections = {};
+          renderPriceEditorFilters();
+        });
+      }
+
+      if (priceAddModal) {
+        const close1 = document.getElementById('closePriceAddModalBtn');
+        const close2 = document.getElementById('priceAddCancelBtn');
+        const saveBtn = document.getElementById('priceAddSaveBtn');
+
+        if (close1) close1.addEventListener('click', () => priceAddModal.classList.add('hidden'));
+        if (close2) close2.addEventListener('click', () => priceAddModal.classList.add('hidden'));
+        if (saveBtn) saveBtn.addEventListener('click', () => {
+          if (!priceAddHandler) return;
+          const err = priceAddHandler();
+          if (err) { alert(err); return; }
+          priceAddModal.classList.add('hidden');
+          savePriceDataToCloud(true);
+          peSelections = {};
+          renderPriceEditorFilters();
+        });
+      }
+
+      const fdPriceEditBtnEl = document.getElementById('fdPriceEditBtn');
+      if (fdPriceEditBtnEl) {
+        fdPriceEditBtnEl.addEventListener('click', () => openPriceEditorModal('fd'));
+      }
+
       function pushPriceDataOnly() {
         if (typeof firebase === 'undefined' || !firebase.apps.length) {
           alert('Firebase 未初始化');
@@ -5389,6 +6342,11 @@
             lmPriceImportBtn.style.display = 'none';
             lmPriceImportBtn.disabled = true;
           }
+          const fdPriceEditBtn = document.getElementById('fdPriceEditBtn');
+          if (fdPriceEditBtn) {
+            fdPriceEditBtn.style.display = 'none';
+            fdPriceEditBtn.disabled = true;
+          }
 
           // 隐藏模块对应的按钮也禁用，避免误触
           ['manageCompaniesBtn', 'addStockBtn', 'stockDeleteSelectedBtn', 'reconAddBtn',
@@ -5413,7 +6371,7 @@
             'exportBtn', 'clearBtn', 'chooseDirBtn',
             'pricePBtn', 'inlinePricePBtn', 'inlinePriceDirectBtn', 'inlinePriceSideBtn',
             'kkCouplerBtn', 'kkXlBtn',
-            'fdSeriesSelect', 'fdMoverSelect', 'fdStatorSelect', 'fdOpSelect',
+            'fdSeriesSelect', 'fdMoverSelect', 'fdStatorSelect', 'fdOpSelect','fdPriceEditBtn',
             'addScheduleBtn', 'scheduleImportBtn', 'scheduleDeleteSelectedBtn', 'scheduleSelectAllBtn'
           ];
           lockIds.forEach(id => {
